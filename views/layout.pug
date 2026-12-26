@@ -896,23 +896,23 @@ html(lang='en')
                     tension: 0.1
                   }
                 },
-                scales: {
-                  y: {
-                    title: {
-                      display: true,
-                      text: 'Hashrate ' + getNetHashUnits(),
-                      font: {
-                        weight: 'bold'
+                scales: Object.assign(
+                  maxSavedRecords == 0 ? { x: timeData.xScale } : {},
+                  {
+                    y: {
+                      title: {
+                        display: true,
+                        text: 'Hashrate ' + getNetHashUnits(),
+                        font: {
+                          weight: 'bold'
+                        }
                       }
                     }
                   }
-                },
+                ),
                 plugins: pluginData
               }
             });
-
-            if (maxSavedRecords == 0)
-              nethashChart.options.scales.x = timeData.xScale;
           } else {
             nethashChart.data.labels = (maxSavedRecords == 0 ? timeData.hourData.map(function(a) {return a.tick;}) : result.map(function(a) {return a.blockindex;}));
             nethashChart.data.datasets = netHashDataSet;
@@ -1067,23 +1067,23 @@ html(lang='en')
                     tension: 0.1
                   }
                 },
-                scales: {
-                  y: {
-                    title: {
-                      display: true,
-                      text: 'Difficulty',
-                      font: {
-                        weight: 'bold'
+                scales: Object.assign(
+                  maxSavedRecords == 0 ? { x: timeData.xScale } : {},
+                  {
+                    y: {
+                      title: {
+                        display: true,
+                        text: 'Difficulty',
+                        font: {
+                          weight: 'bold'
+                        }
                       }
                     }
                   }
-                },
+                ),
                 plugins: pluginData
               }
             });
-
-            if (maxSavedRecords == 0)
-              difficultyChart.options.scales.x = timeData.xScale;
           } else {
             difficultyChart.data.labels = (maxSavedRecords == 0 ? timeData.hourData.map(function(a) {return a.tick;}) : result.map(function(a) {return a.blockindex;}));
             difficultyChart.data.datasets = diffDataSets;

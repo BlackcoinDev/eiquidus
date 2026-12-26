@@ -162,4 +162,14 @@ describe('Phase 5B: Frontend Polling & Asset Optimization', function() {
     expect(() => pug.compileFile(path.join(ROOT, 'views/includes/nethash_chart.pug'))).not.toThrow();
     expect(() => pug.compileFile(path.join(ROOT, 'views/includes/difficulty_chart.pug'))).not.toThrow();
   });
+
+  it('sets scrollbar-gutter: stable in style.scss and configures Chart.js scales.x before instantiation', function() {
+    const scss = fs.readFileSync(path.join(ROOT, 'public/css/style.scss'), 'utf8');
+    expect(scss).toMatch(/html\s*\{\s*scrollbar-gutter:\s*stable;\s*\}/);
+
+    const layoutSrc = fs.readFileSync(path.join(ROOT, 'views/layout.pug'), 'utf8');
+    expect((layoutSrc.match(/maxSavedRecords == 0 \? \{ x: timeData\.xScale \} : \{\}/g) || []).length).toBe(2);
+    expect(layoutSrc).not.toContain('nethashChart.options.scales.x = timeData.xScale');
+    expect(layoutSrc).not.toContain('difficultyChart.options.scales.x = timeData.xScale');
+  });
 });

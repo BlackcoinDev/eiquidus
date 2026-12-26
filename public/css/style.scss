@@ -786,6 +786,10 @@ $theme-name: string.to-lower-case(theme-selector.$theme-name);
   }
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   font: 14px "Lucida Grande", Helvetica, Arial, sans-serif;
 }
