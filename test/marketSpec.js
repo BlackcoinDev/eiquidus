@@ -1,3 +1,10 @@
+if (process.env.RUN_LIVE_MARKET_TESTS !== '1') {
+  describe('market (live exchange tests)', function() {
+    it('skips live HTTP exchange tests unless RUN_LIVE_MARKET_TESTS=1', function() {
+      expect(process.env.RUN_LIVE_MARKET_TESTS).not.toEqual('1');
+    });
+  });
+} else {
 describe('market', function() {
   describe('dexomy', function() {
     beforeEach(function() {
@@ -231,3 +238,4 @@ describe('market', function() {
     });
   });
 });
+}

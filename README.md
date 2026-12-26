@@ -122,9 +122,20 @@ Table of Contents
       - **getconnectioncount:** Returns the number of connections the block explorer has to other nodes
       - **getblockcount:** Returns the current block index
       - **getblockhash:** Returns the hash of the block at a specific index
-      - **getblock:** Returns information about the block with the given hash
+      - **getblock:** Returns information about the block with the given hash (optional `verbose` up to configured `max_verbose` [default `1`, max `3`], or `decrypt=0` for raw hex / non-zero for decoded block info; higher levels return HTTP `400` on the public API while internal sync RPC calls remain unrestricted)
       - **getrawtransaction:** Returns raw transaction representation for given transaction id
       - **getnetworkhashps:** Returns the current network hashrate
+      - **getmininginfo:** Returns mining-related information
+      - **getblockchaininfo:** Returns blockchain processing state info
+      - **getpeerinfo:** Returns data about each connected network node (local `addrbind`/`addrlocal` fields are omitted)
+      - **getstakinginfo:** Returns staking-related network information (wallet-specific staking fields are omitted)
+      - **getmempoolinfo:** Returns details about the transaction memory pool (load status is omitted)
+      - **getchaintips:** Returns known chain tips (active and fully validated `valid-fork` tips only)
+        - `valid-headers`, `headers-only`, and `invalid` tips from the daemon are filtered out because they are mostly historical/stale forks (thousands on mainnet) and are not useful in a public explorer API; the response stays focused on the active chain and fully validated competing branches.
+      - **getblockheader:** Returns information about a block header (`hash`, optional `verbose=true/false`; `false` returns raw header hex)
+      - **getblockstats:** Returns per-block statistics (`hash_or_height`, optional `stats` list; amounts in satoshis)
+      - **getchaintxstats:** Returns transaction count/rate statistics (`nblocks`, optional `blockhash`)
+      - **gettxout:** Returns details about an unspent output (`txid`, `n`, optional `include_mempool=true/false`)
       - **getvotelist:** Returns the current vote list
       - **getmasternodecount:** Returns the total number of masternodes on the network *\*only applicable to masternode coins*
     - **Extended API calls** (Return data from local indexes)
@@ -199,7 +210,14 @@ Table of Contents
   - **getrawtransaction:** Returns raw transaction data
   - **getinfo:** Returns an object containing various state info
   - **getblockchaininfo:** Returns an object containing various state info regarding blockchain processing
-  - **getpeerinfo:** Returns data about each connected network node as a json array of objects
+  - **getpeerinfo:** Returns data about each connected network node as a json array of objects (local `addrbind`/`addrlocal` fields are omitted)
+  - **getstakinginfo:** Returns staking-related network information (requires a loaded wallet; wallet-specific fields omitted)
+  - **getmempoolinfo:** Returns details on the active state of the transaction memory pool (load status omitted)
+  - **getchaintips:** Returns known chain tips (active and fully validated `valid-fork` tips only; `valid-headers`, `headers-only`, and `invalid` tips are filtered out because they are mostly historical/stale forks and not useful to a public explorer API)
+  - **getblockheader:** Returns information about a block header given its hash
+  - **getblockstats:** Returns per-block statistics for a given block hash or height
+  - **getchaintxstats:** Returns transaction count and rate statistics over a chain window
+  - **gettxout:** Returns details about an unspent transaction output
   - **gettxoutsetinfo:** Returns an object with statistics about the unspent transaction output set
   - **getvotelist:** Returns an object with details regarding the current vote list
   - **getmasternodecount:** Returns a json object containing the total number of masternodes on the network
@@ -596,6 +614,29 @@ or else you can add the settings to your coins config file (recommended):
 daemon=1
 txindex=1
 ```
+
+#### Adding an Empty Legacy Wallet for `getstakinginfo`
+
+For Blackcoin More (28.x), the `getstakinginfo` RPC requires a loaded wallet. To create an empty, unencrypted legacy wallet loaded automatically on startup:
+
+```
+./blackmore-cli -named createwallet \
+  wallet_name=explorer \
+  disable_private_keys=false \
+  blank=false \
+  avoid_reuse=false \
+  descriptors=false \
+  load_on_startup=true
+```
+
+Notes:
+
+- Do **not** use `blank=true` — blank wallets have no HD seed/keys and cannot stake.
+- Omit `passphrase` to keep the wallet unencrypted; the wallet is only present so the `getstakinginfo` RPC is available.
+- Legacy wallet creation requires the daemon to be started with `deprecatedrpc=create_bdb` in `blackmore.conf` (or `-deprecatedrpc=create_bdb` on the command line) and compiled with BDB support. The flag is only needed for creating the legacy wallet.
+- `load_on_startup=true` saves the wallet in the daemon's `settings.json` so it loads automatically on every restart.
+- The wallet starts with zero balance and no transactions and should be left empty/unfunded.
+- Staking must remain **disabled** on the explorer node. Set `staking=0` in `blackmore.conf` (or pass `-staking=false`); do not omit the setting, because the daemon default is `staking=true`. Never enable `staking=1` on the explorer node. The RPC still works with staking off and returns `netstakeweight`, `difficulty`, `blocks`, `pooledtx`, etc.; `enabled`/`staking` are `false`, `weight` is `0`, and `expectedtime` is `0`.
 
 ### Run Express Webserver on Port 80
 

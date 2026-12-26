@@ -29,7 +29,7 @@ block content
         if settings.api_page.show_logo == true
           img(src=settings.shared_pages.logo, style='margin:0;height:128px;')
           hr
-        - var hide_rpc_api_section = !(settings.api_page.public_apis.rpc.getdifficulty.enabled == true && settings.api_cmds['getdifficulty'] != null && settings.api_cmds['getdifficulty'] != '') && !(settings.api_page.public_apis.rpc.getconnectioncount.enabled == true && settings.api_cmds['getconnectioncount'] != null && settings.api_cmds['getconnectioncount'] != '') && !(settings.api_page.public_apis.rpc.getblockcount.enabled == true && settings.api_cmds['getblockcount'] != null && settings.api_cmds['getblockcount'] != '') && !(settings.api_page.public_apis.rpc.getblockhash.enabled == true && settings.api_cmds['getblockhash'] != null && settings.api_cmds['getblockhash'] != '') && !(settings.api_page.public_apis.rpc.getblock.enabled == true && settings.api_cmds['getblock'] != null && settings.api_cmds['getblock'] != '') && !(settings.api_page.public_apis.rpc.getrawtransaction.enabled == true && settings.api_cmds['getrawtransaction'] != null && settings.api_cmds['getrawtransaction'] != '') && !(settings.api_page.public_apis.rpc.getnetworkhashps.enabled == true && settings.shared_pages.show_hashrate == true && settings.api_cmds['getnetworkhashps'] != null && settings.api_cmds['getnetworkhashps'] != '') && !(settings.api_page.public_apis.rpc.getvotelist.enabled == true && settings.api_cmds['getvotelist'] != null && settings.api_cmds['getvotelist'] != '') && !(settings.api_page.public_apis.rpc.getmasternodecount.enabled == true && settings.api_cmds['getmasternodecount'] != null && settings.api_cmds['getmasternodecount'] != '') && (!settings.blockchain_specific.heavycoin.enabled || (!(settings.blockchain_specific.heavycoin.public_apis.getmaxmoney.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getmaxmoney'] != null && settings.blockchain_specific.heavycoin.api_cmds['getmaxmoney'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getmaxvote.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getmaxvote'] != null && settings.blockchain_specific.heavycoin.api_cmds['getmaxvote'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getvote.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getvote'] != null && settings.blockchain_specific.heavycoin.api_cmds['getvote'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getphase.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getphase'] != null && settings.blockchain_specific.heavycoin.api_cmds['getphase'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getreward.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getreward'] != null && settings.blockchain_specific.heavycoin.api_cmds['getreward'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getsupply.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getsupply'] != null && settings.blockchain_specific.heavycoin.api_cmds['getsupply'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getnextrewardestimate.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getnextrewardestimate'] != null && settings.blockchain_specific.heavycoin.api_cmds['getnextrewardestimate'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getnextrewardwhenstr.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getnextrewardwhenstr'] != null && settings.blockchain_specific.heavycoin.api_cmds['getnextrewardwhenstr'] != '')));
+        - var hide_rpc_api_section = !(settings.api_page.public_apis.rpc.getdifficulty.enabled == true && settings.api_cmds['getdifficulty'] != null && settings.api_cmds['getdifficulty'] != '') && !(settings.api_page.public_apis.rpc.getconnectioncount.enabled == true && settings.api_cmds['getconnectioncount'] != null && settings.api_cmds['getconnectioncount'] != '') && !(settings.api_page.public_apis.rpc.getblockcount.enabled == true && settings.api_cmds['getblockcount'] != null && settings.api_cmds['getblockcount'] != '') && !(settings.api_page.public_apis.rpc.getblockhash.enabled == true && settings.api_cmds['getblockhash'] != null && settings.api_cmds['getblockhash'] != '') && !(settings.api_page.public_apis.rpc.getblock.enabled == true && settings.api_cmds['getblock'] != null && settings.api_cmds['getblock'] != '') && !(settings.api_page.public_apis.rpc.getrawtransaction.enabled == true && settings.api_cmds['getrawtransaction'] != null && settings.api_cmds['getrawtransaction'] != '') && !(settings.api_page.public_apis.rpc.getnetworkhashps.enabled == true && settings.shared_pages.show_hashrate == true && settings.api_cmds['getnetworkhashps'] != null && settings.api_cmds['getnetworkhashps'] != '') && !(settings.api_page.public_apis.rpc.getmininginfo.enabled == true && settings.api_cmds['getmininginfo'] != null && settings.api_cmds['getmininginfo'] != '') && !(settings.api_page.public_apis.rpc.getblockchaininfo.enabled == true && settings.api_cmds['getblockchaininfo'] != null && settings.api_cmds['getblockchaininfo'] != '') && !(settings.api_page.public_apis.rpc.getpeerinfo.enabled == true && settings.api_cmds['getpeerinfo'] != null && settings.api_cmds['getpeerinfo'] != '') && !(settings.api_page.public_apis.rpc.getstakinginfo.enabled == true && settings.api_cmds['getstakinginfo'] != null && settings.api_cmds['getstakinginfo'] != '') && !(settings.api_page.public_apis.rpc.getmempoolinfo.enabled == true && settings.api_cmds['getmempoolinfo'] != null && settings.api_cmds['getmempoolinfo'] != '') && !(settings.api_page.public_apis.rpc.getchaintips.enabled == true && settings.api_cmds['getchaintips'] != null && settings.api_cmds['getchaintips'] != '') && !(settings.api_page.public_apis.rpc.getblockheader.enabled == true && settings.api_cmds['getblockheader'] != null && settings.api_cmds['getblockheader'] != '') && !(settings.api_page.public_apis.rpc.getblockstats.enabled == true && settings.api_cmds['getblockstats'] != null && settings.api_cmds['getblockstats'] != '') && !(settings.api_page.public_apis.rpc.getchaintxstats.enabled == true && settings.api_cmds['getchaintxstats'] != null && settings.api_cmds['getchaintxstats'] != '') && !(settings.api_page.public_apis.rpc.gettxout.enabled == true && settings.api_cmds['gettxout'] != null && settings.api_cmds['gettxout'] != '') && !(settings.api_page.public_apis.rpc.getvotelist.enabled == true && settings.api_cmds['getvotelist'] != null && settings.api_cmds['getvotelist'] != '') && !(settings.api_page.public_apis.rpc.getmasternodecount.enabled == true && settings.api_cmds['getmasternodecount'] != null && settings.api_cmds['getmasternodecount'] != '') && (!settings.blockchain_specific.heavycoin.enabled || (!(settings.blockchain_specific.heavycoin.public_apis.getmaxmoney.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getmaxmoney'] != null && settings.blockchain_specific.heavycoin.api_cmds['getmaxmoney'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getmaxvote.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getmaxvote'] != null && settings.blockchain_specific.heavycoin.api_cmds['getmaxvote'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getvote.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getvote'] != null && settings.blockchain_specific.heavycoin.api_cmds['getvote'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getphase.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getphase'] != null && settings.blockchain_specific.heavycoin.api_cmds['getphase'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getreward.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getreward'] != null && settings.blockchain_specific.heavycoin.api_cmds['getreward'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getsupply.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getsupply'] != null && settings.blockchain_specific.heavycoin.api_cmds['getsupply'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getnextrewardestimate.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getnextrewardestimate'] != null && settings.blockchain_specific.heavycoin.api_cmds['getnextrewardestimate'] != '') && !(settings.blockchain_specific.heavycoin.public_apis.getnextrewardwhenstr.enabled == true && settings.blockchain_specific.heavycoin.api_cmds['getnextrewardwhenstr'] != null && settings.blockchain_specific.heavycoin.api_cmds['getnextrewardwhenstr'] != '')));
         - var hide_ext_api_section = !settings.api_page.public_apis.ext.getmoneysupply.enabled && !settings.api_page.public_apis.ext.getdistribution.enabled && !settings.api_page.public_apis.ext.getaddress.enabled && !settings.api_page.public_apis.ext.getaddresstxs.enabled && !settings.api_page.public_apis.ext.gettx.enabled && !settings.api_page.public_apis.ext.getbalance.enabled && !settings.api_page.public_apis.ext.getlasttxs.enabled && !settings.api_page.public_apis.ext.getcurrentprice.enabled && !settings.api_page.public_apis.ext.getnetworkpeers.enabled && !settings.api_page.public_apis.ext.getbasicstats.enabled && !settings.api_page.public_apis.ext.getsummary.enabled && !(settings.api_page.public_apis.ext.getmasternodelist.enabled && settings.api_cmds['getmasternodelist'] != null && settings.api_cmds['getmasternodelist'] != '') && !settings.api_page.public_apis.ext.getmasternoderewards.enabled && !settings.api_page.public_apis.ext.getmasternoderewardstotal.enabled && pluginApisExt.length == 0;
         - var market_currency = (settings.markets_page.market_price == 'COINGECKO' ? (settings.markets_page.coingecko_currency == null || settings.markets_page.coingecko_currency == '' ? '' : settings.markets_page.coingecko_currency) : (settings.markets_page.default_exchange.trading_pair != null && settings.markets_page.default_exchange.trading_pair.indexOf('/') > -1 ? settings.markets_page.default_exchange.trading_pair.split('/')[1] : '')).toUpperCase();
         if !hide_rpc_api_section
@@ -68,10 +68,16 @@ block content
             if settings.api_page.public_apis.rpc.getblock.enabled == true && settings.api_cmds['getblock'] != null && settings.api_cmds['getblock'] != ''
               li
                 p
-                  div.fw-bold getblock [hash] [verbose]
+                  div.fw-bold getblock [hash] [verbose|decrypt]
                   div
                     em #{settings.localization.api_getblock}
-                  a(href='/api/getblock?hash=' + settings.api_page.sample_data.blockhash) #{address}/api/getblock?hash=#{settings.api_page.sample_data.blockhash}
+                  div
+                    a(href='/api/getblock?hash=' + settings.api_page.sample_data.blockhash) #{address}/api/getblock?hash=#{settings.api_page.sample_data.blockhash}
+                  if settings.api_page.public_apis.rpc.getblock.max_verbose >= 2
+                    div
+                      a(href='/api/getblock?hash=' + settings.api_page.sample_data.blockhash + '&verbose=2') #{address}/api/getblock?hash=#{settings.api_page.sample_data.blockhash}&verbose=2
+                  div
+                    a(href='/api/getblock?hash=' + settings.api_page.sample_data.blockhash + '&decrypt=0') #{address}/api/getblock?hash=#{settings.api_page.sample_data.blockhash}&decrypt=0
             if settings.api_page.public_apis.rpc.getrawtransaction.enabled == true && settings.api_cmds['getrawtransaction'] != null && settings.api_cmds['getrawtransaction'] != ''
               li
                 p
@@ -89,6 +95,84 @@ block content
                   div
                     em #{settings.localization.api_getnetworkhashps}
                   a(href='/api/getnetworkhashps') #{address}/api/getnetworkhashps
+            if settings.api_page.public_apis.rpc.getmininginfo.enabled == true && settings.api_cmds['getmininginfo'] != null && settings.api_cmds['getmininginfo'] != ''
+              li
+                p
+                  div.fw-bold getmininginfo
+                  div
+                    em #{settings.localization.api_getmininginfo}
+                  a(href='/api/getmininginfo') #{address}/api/getmininginfo
+            if settings.api_page.public_apis.rpc.getblockchaininfo.enabled == true && settings.api_cmds['getblockchaininfo'] != null && settings.api_cmds['getblockchaininfo'] != ''
+              li
+                p
+                  div.fw-bold getblockchaininfo
+                  div
+                    em #{settings.localization.api_getblockchaininfo}
+                  a(href='/api/getblockchaininfo') #{address}/api/getblockchaininfo
+            if settings.api_page.public_apis.rpc.getpeerinfo.enabled == true && settings.api_cmds['getpeerinfo'] != null && settings.api_cmds['getpeerinfo'] != ''
+              li
+                p
+                  div.fw-bold getpeerinfo
+                  div
+                    em #{settings.localization.api_getpeerinfo}
+                  a(href='/api/getpeerinfo') #{address}/api/getpeerinfo
+            if settings.api_page.public_apis.rpc.getstakinginfo.enabled == true && settings.api_cmds['getstakinginfo'] != null && settings.api_cmds['getstakinginfo'] != ''
+              li
+                p
+                  div.fw-bold getstakinginfo
+                  div
+                    em #{settings.localization.api_getstakinginfo}
+                  a(href='/api/getstakinginfo') #{address}/api/getstakinginfo
+            if settings.api_page.public_apis.rpc.getmempoolinfo.enabled == true && settings.api_cmds['getmempoolinfo'] != null && settings.api_cmds['getmempoolinfo'] != ''
+              li
+                p
+                  div.fw-bold getmempoolinfo
+                  div
+                    em #{settings.localization.api_getmempoolinfo}
+                  a(href='/api/getmempoolinfo') #{address}/api/getmempoolinfo
+            if settings.api_page.public_apis.rpc.getchaintips.enabled == true && settings.api_cmds['getchaintips'] != null && settings.api_cmds['getchaintips'] != ''
+              li
+                p
+                  div.fw-bold getchaintips
+                  div
+                    em #{settings.localization.api_getchaintips}
+                  a(href='/api/getchaintips') #{address}/api/getchaintips
+            if settings.api_page.public_apis.rpc.getblockheader.enabled == true && settings.api_cmds['getblockheader'] != null && settings.api_cmds['getblockheader'] != ''
+              li
+                p
+                  div.fw-bold getblockheader [hash] [verbose]
+                  div
+                    em #{settings.localization.api_getblockheader}
+                  div
+                    a(href='/api/getblockheader?hash=' + settings.api_page.sample_data.blockhash) #{address}/api/getblockheader?hash=#{settings.api_page.sample_data.blockhash}
+                  div
+                    a(href='/api/getblockheader?hash=' + settings.api_page.sample_data.blockhash + '&verbose=false') #{address}/api/getblockheader?hash=#{settings.api_page.sample_data.blockhash}&verbose=false
+            if settings.api_page.public_apis.rpc.getblockstats.enabled == true && settings.api_cmds['getblockstats'] != null && settings.api_cmds['getblockstats'] != ''
+              li
+                p
+                  div.fw-bold getblockstats [hash_or_height] [stats]
+                  div
+                    em #{settings.localization.api_getblockstats}
+                  div
+                    a(href='/api/getblockstats?hash_or_height=' + settings.api_page.sample_data.blockindex) #{address}/api/getblockstats?hash_or_height=#{settings.api_page.sample_data.blockindex}
+                  div
+                    a(href='/api/getblockstats?hash_or_height=' + settings.api_page.sample_data.blockindex + '&stats=subsidy,totalfee,txs') #{address}/api/getblockstats?hash_or_height=#{settings.api_page.sample_data.blockindex}&stats=subsidy,totalfee,txs
+            if settings.api_page.public_apis.rpc.getchaintxstats.enabled == true && settings.api_cmds['getchaintxstats'] != null && settings.api_cmds['getchaintxstats'] != ''
+              li
+                p
+                  div.fw-bold getchaintxstats [nblocks] [blockhash]
+                  div
+                    em #{settings.localization.api_getchaintxstats}
+                  div
+                    a(href='/api/getchaintxstats?nblocks=1000') #{address}/api/getchaintxstats?nblocks=1000
+            if settings.api_page.public_apis.rpc.gettxout.enabled == true && settings.api_cmds['gettxout'] != null && settings.api_cmds['gettxout'] != ''
+              li
+                p
+                  div.fw-bold gettxout [txid] [n] [include_mempool]
+                  div
+                    em #{settings.localization.api_gettxout}
+                  div
+                    a(href='/api/gettxout?txid=' + settings.api_page.sample_data.txhash + '&n=' + settings.api_page.sample_data.vout) #{address}/api/gettxout?txid=#{settings.api_page.sample_data.txhash}&n=#{settings.api_page.sample_data.vout}
             if settings.api_page.public_apis.rpc.getvotelist.enabled == true && settings.api_cmds['getvotelist'] != null && settings.api_cmds['getvotelist'] != ''
               li
                 p
