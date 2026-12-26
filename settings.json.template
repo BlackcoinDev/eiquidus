@@ -1554,6 +1554,7 @@
     //                              If set to true, bulk transactions to the database will wait for save confirmation which results in a slower save time but also returns information about which records failed to save
     //                              If set to false, bulk transactions to the database will not wait for save confirmation which results in a faster save time but will not return any error message for records that failed to save
     //                              NOTE: If you want to sync data as fast as possible and are sure that your blockchain doesn't contain any problematic or unsupported data types then you can set this value to "false" to maximize the speed of the block sync
+    //                              NOTE: Address and address tx writes always wait for save confirmation so that failed writes can be detected and retried
     "wait_for_bulk_database_save": true,
     // rate_limit: a collection of settings that pertain to the amount of time to wait between requests
     "rate_limit": {
@@ -1682,6 +1683,7 @@
     // getblockhash: Returns hash of block in best-block-chain at height provided. This should be a string value
     "getblockhash": "getblockhash",
     // getblock: Returns an object with information about a particular block
+    //           Optional params: verbose (0-3: hex data, block info, tx details, tx details + prevouts) or decrypt (0 = raw hex, non-zero = decoded block info)
     "getblock": "getblock",
     // getrawtransaction: Returns raw transaction data. Can return a hex-encoded string that is serialized or an object with txid information depending on the decrypt value (0 = false or 2 = true)
     "getrawtransaction": "getrawtransaction",

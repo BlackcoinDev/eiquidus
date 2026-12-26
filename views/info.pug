@@ -68,7 +68,7 @@ block content
             if settings.api_page.public_apis.rpc.getblock.enabled == true && settings.api_cmds['getblock'] != null && settings.api_cmds['getblock'] != ''
               li
                 p
-                  div.fw-bold getblock [hash]
+                  div.fw-bold getblock [hash] [verbose]
                   div
                     em #{settings.localization.api_getblock}
                   a(href='/api/getblock?hash=' + settings.api_page.sample_data.blockhash) #{address}/api/getblock?hash=#{settings.api_page.sample_data.blockhash}

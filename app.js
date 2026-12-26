@@ -741,8 +741,8 @@ app.use('/ext/getaddresstxs/:address/:start/:length', function(req, res) {
             data.push({
               timestamp: txs[i].timestamp,
               txid: txs[i].txid,
-              sent: out.div(100000000).toString(),
-              received: vin.div(100000000).toString(),
+              sent: vin.div(100000000).toString(),
+              received: out.div(100000000).toString(),
               balance: balance.div(100000000).toString()
             });
           }
@@ -805,8 +805,10 @@ app.use('/ext/getsummary', function(req, res) {
                     difficulty = (isInternal ? lib.format_decimal_string(new Decimal(difficulty['proof-of-work'].toString()), { minFractionDigits: 2, maxFractionDigits: 8 }) : new Decimal(difficulty['proof-of-work'].toString()).toString());
                   else
                     difficulty = (isInternal ? lib.format_decimal_string(new Decimal(difficulty['proof-of-stake'].toString()), { minFractionDigits: 2, maxFractionDigits: 8 }) : new Decimal(difficulty['proof-of-stake'].toString()).toString());
-                } else
+                } else if (difficulty != null)
                   difficulty = (isInternal ? lib.format_decimal_string(new Decimal(difficulty.toString()), { minFractionDigits: 2, maxFractionDigits: 8 }) : new Decimal(difficulty.toString()).toString());
+                else
+                  difficulty = 0;
 
                 if (hashrate == `${settings.localization.ex_error}: ${settings.localization.check_console}`)
                   hashrate = 0;

@@ -48,6 +48,7 @@ function usage() {
   console.log('reindex-rich     Clears and recreates the richlist data');
   console.log('reindex-txcount  Rescan and flatten the tx count value for faster access');
   console.log('reindex-last     Rescan and flatten the last blockindex value for faster access');
+  console.log('recount-addresses Rebuilds the address sent/received/balance totals from the txes ledger (repairs drifted/incorrect address balances without a full database reindex)');
   console.log('market           Updates market summaries, orderbooks, trade history + charts');
   console.log('peers            Updates peer info based on local wallet connections');
   console.log('masternodes      Updates the list of active masternodes on the network');
@@ -1132,6 +1133,372 @@ function update_address_count(cb) {
     return cb();
 }
 
+// rebuilds the address totals (received/sent/balance) from the txes ledger for every address
+//
+// the addresses collection stores RUNNING totals that are incrementally updated ($inc) as txes are synced.
+// if any of those incremental updates fail to save silently (for example duplicate key errors caused by concurrent
+// upsert races when multiple blocks are synced at the same time), the totals permanently drift from the ledger.
+// the txes collection still contains the complete vout/vin ledger for all addresses, so this function rebuilds the
+// exact totals from that ledger without needing a full database reindex.
+//
+// NOTE: this function is safe to run on a live database and is idempotent (running it again produces the same totals)
+//       but it should not be run at the same time as a block sync (the sync lock prevents that from happening).
+//       the coinbase pseudo-address is intentionally skipped since its totals are maintained by separate bookkeeping.
+//       address docs with no ledger footprint (e.g. their only txs were cleaned as orphans) are intentionally left untouched.
+function recount_addresses(coin, done) {
+  console.log('Rebuilding address totals from the txes ledger (this may take a while)..');
+  const totals = new Map();
+  const stopped_error_message = 'Address recount was stopped prematurely';
+  let duplicates_removed = 0;
+
+  function check_stopped() {
+    if (stopSync)
+      throw new Error(stopped_error_message);
+  }
+
+  // remove duplicate address docs (same a_id) and ensure the unique a_id index exists
+  async function normalize_addresses() {
+    check_stopped();
+
+    let indexes = [];
+
+    try {
+      indexes = await Address.collection.indexes();
+    } catch (err) {
+      // a missing collection has no indexes yet; propagate any other error
+      if (err && (err.code === 26 || err.codeName === 'NamespaceNotFound'))
+        indexes = [];
+      else
+        throw err;
+    }
+
+    const a_id_indexes = indexes.filter(index => index.key && index.key.a_id === 1 && Object.keys(index.key).length === 1);
+
+    // if a unique a_id index already exists, duplicates are not possible
+    if (a_id_indexes.some(index => index.unique === true))
+      return 0;
+
+    let removed = 0;
+    const dedupe_cursor = Address.aggregate([
+      { $group: { _id: '$a_id', ids: { $push: '$_id' }, count: { $sum: 1 } } },
+      { $match: { count: { $gt: 1 } } }
+    ]).allowDiskUse(true).cursor({ batchSize: 1000 });
+
+    let row;
+    let delete_ops = [];
+
+    while ((row = await dedupe_cursor.next()) != null) {
+      check_stopped();
+
+      // keep the first doc and remove the remaining duplicates
+      for (let i = 1; i < row.ids.length; i++) {
+        delete_ops.push({ deleteOne: { filter: { _id: row.ids[i] } } });
+        removed++;
+      }
+
+      if (delete_ops.length >= 5000) {
+        await Address.bulkWrite(delete_ops, { ordered: false, writeConcern: { w: 1 } });
+        delete_ops = [];
+      }
+    }
+
+    check_stopped();
+
+    if (delete_ops.length > 0)
+      await Address.bulkWrite(delete_ops, { ordered: false, writeConcern: { w: 1 } });
+
+    if (removed > 0)
+      console.log('Removed ' + removed + ' duplicate address doc(s)..');
+
+    // recreate the unique a_id index if it was missing or not unique
+    const dropped_indexes = [];
+
+    try {
+      for (const index of a_id_indexes) {
+        await Address.collection.dropIndex(index.name);
+        dropped_indexes.push(index);
+      }
+
+      await Address.collection.createIndex({ a_id: 1 }, { unique: true, name: 'a_id_1' });
+    } catch (err) {
+      // restore the previous index(es) if creating the unique index failed
+      for (const index of dropped_indexes) {
+        const restore_options = { name: index.name };
+
+        for (const option of ['unique', 'sparse', 'partialFilterExpression', 'expireAfterSeconds', 'collation', 'hidden', 'storageEngine', 'wildcardProjection']) {
+          if (index[option] != null)
+            restore_options[option] = index[option];
+        }
+
+        try {
+          await Address.collection.createIndex(index.key, restore_options);
+        } catch (restore_err) {
+          console.log('Warning: unable to restore previous index ' + index.name + ': ' + restore_err);
+        }
+      }
+
+      throw err;
+    }
+
+    return removed;
+  }
+
+  // stream the aggregation results so large result sets don't get buffered in memory
+  async function aggregate_totals() {
+    check_stopped();
+
+    console.log('Aggregating tx vout entries (credits)..');
+
+    // sum all vout amounts per address
+    const credit_cursor = Tx.aggregate([
+      { $unwind: '$vout' },
+      { $match: { 'vout.addresses': { $type: 'string' } } },
+      { $group: { _id: '$vout.addresses', total: { $sum: { $convert: { input: '$vout.amount', to: 'decimal', onError: 0 } } } } }
+    ]).allowDiskUse(true).cursor({ batchSize: 1000 });
+
+    let row;
+    while ((row = await credit_cursor.next()) != null) {
+      check_stopped();
+
+      // check for an invalid address value
+      if (row._id == null || row._id == '')
+        continue;
+
+      totals.set(row._id, { received: row.total.toString(), sent: '0' });
+    }
+
+    check_stopped();
+
+    console.log('Aggregating tx vin entries (debits)..');
+
+    // sum all vin amounts per address
+    const debit_cursor = Tx.aggregate([
+      { $unwind: '$vin' },
+      { $match: { 'vin.addresses': { $type: 'string' } } },
+      { $group: { _id: '$vin.addresses', total: { $sum: { $convert: { input: '$vin.amount', to: 'decimal', onError: 0 } } } } }
+    ]).allowDiskUse(true).cursor({ batchSize: 1000 });
+
+    while ((row = await debit_cursor.next()) != null) {
+      check_stopped();
+
+      // check for an invalid address value
+      if (row._id == null || row._id == '')
+        continue;
+
+      const entry = totals.get(row._id) || { received: '0', sent: '0' };
+
+      entry.sent = row.total.toString();
+
+      totals.set(row._id, entry);
+    }
+  }
+
+  normalize_addresses().then((removed) => {
+    duplicates_removed = removed;
+
+    return aggregate_totals();
+  }).then(() => {
+    // only compare/write address entries present in the ledger (skip the coinbase pseudo-address)
+    const address_entries = [];
+
+    for (const entry of totals) {
+      if (entry[0] != 'coinbase')
+        address_entries.push(entry);
+    }
+
+    console.log('Comparing rebuilt totals with stored address balances..');
+
+    // compare and write addresses in bounded chunks so large address collections don't exhaust memory
+    const rebuild_batch_size = 5000;
+    const rebuild_log_interval = 20000;
+    const balance_changes = [];
+    let failed_batches = 0;
+    let processed = 0;
+    let changed_count = 0;
+    let added_count = 0;
+    let next_log_at = rebuild_log_interval;
+
+    // keep only the 10 largest balance corrections for the report
+    function add_balance_change(change) {
+      balance_changes.push(change);
+
+      if (balance_changes.length > 10) {
+        let min_index = 0;
+
+        for (let i = 1; i < balance_changes.length; i++) {
+          if (balance_changes[i].delta.abs().lt(balance_changes[min_index].delta.abs()))
+            min_index = i;
+        }
+
+        balance_changes.splice(min_index, 1);
+      }
+    }
+
+    async function process_address_batches() {
+      for (let start = 0; start < address_entries.length; start += rebuild_batch_size) {
+        check_stopped();
+
+        const chunk = address_entries.slice(start, start + rebuild_batch_size);
+        const chunk_ids = chunk.map(([a_id]) => a_id);
+
+        // fetch only the stored address docs for this chunk
+        const existing_docs = await Address.find({ a_id: { $in: chunk_ids } }, { a_id: 1, received: 1, sent: 1, balance: 1 }).lean().exec();
+        const existing = new Map();
+
+        for (const doc of existing_docs) {
+          existing.set(doc.a_id, {
+            received: doc.received.toString(),
+            sent: doc.sent.toString(),
+            balance: doc.balance.toString()
+          });
+        }
+
+        const write_batch = [];
+
+        for (const [a_id, entry] of chunk) {
+          const received = new Decimal(entry.received);
+          const sent = new Decimal(entry.sent);
+          const rebuilt_balance = received.sub(sent);
+
+          // compare with the current stored totals
+          const prev = existing.get(a_id);
+          let needs_update = false;
+
+          if (prev == null) {
+            // this address doc didn't exist before and will now be created
+            added_count++;
+            needs_update = true;
+          } else {
+            const prev_balance = new Decimal(prev.balance);
+            const balance_delta = rebuilt_balance.sub(prev_balance);
+
+            // check if the running totals drifted from the ledger
+            if (!balance_delta.isZero() || new Decimal(prev.received).sub(received).abs().gt(0) || new Decimal(prev.sent).sub(sent).abs().gt(0)) {
+              changed_count++;
+              needs_update = true;
+
+              add_balance_change({ a_id: a_id, before: prev_balance, after: rebuilt_balance, delta: balance_delta });
+            }
+          }
+
+          // skip addresses whose stored totals already match the ledger
+          if (!needs_update)
+            continue;
+
+          write_batch.push({
+            updateOne: {
+              filter: { a_id: a_id },
+              update: {
+                $setOnInsert: { a_id: a_id },
+                $set: {
+                  received: mongoose.Types.Decimal128.fromString(received.toString()),
+                  sent: mongoose.Types.Decimal128.fromString(sent.toString()),
+                  balance: mongoose.Types.Decimal128.fromString(rebuilt_balance.toString())
+                }
+              },
+              upsert: true
+            }
+          });
+        }
+
+        if (write_batch.length === 0)
+          continue;
+
+        try {
+          // write the rebuilt totals for this chunk of addresses
+          await Address.bulkWrite(write_batch, { ordered: false, writeConcern: { w: 1 } });
+          processed += write_batch.length;
+
+          // show the number of records processed every once in a while
+          if (processed >= next_log_at) {
+            console.log('Rebuilt ' + processed + ' address(es)..');
+            next_log_at = (Math.floor(processed / rebuild_log_interval) + 1) * rebuild_log_interval;
+          }
+        } catch (err) {
+          console.log(err);
+
+          failed_batches++;
+
+          // continue with the remaining batches (the recount is idempotent so it can be safely run again to retry errored batches)
+        }
+      }
+    }
+
+    return process_address_batches().then(() => {
+      // check if there were any failed write batches
+      if (failed_batches > 0) {
+        console.error('WARNING: ' + failed_batches + ' batch(es) of rebuilt address totals could not be saved. Run this tool again to retry.');
+
+        return done(false);
+      }
+
+      // show the repair report
+      console.log('Recount complete');
+      console.log(` - addresses rebuilt: ` + processed.toString());
+      console.log(` - addresses corrected (drifted totals fixed): ` + changed_count.toString());
+      console.log(` - newly registered address docs: ` + added_count.toString());
+      console.log(` - duplicate address docs removed: ` + duplicates_removed.toString());
+
+      // show the largest balance corrections
+      balance_changes.sort((w, x) => Number(x.delta.abs().toString()) - Number(w.delta.abs().toString()));
+
+      console.log(' - largest balance corrections (before -> after):');
+
+      for (const change of balance_changes.slice(0, 10))
+        console.log(`     ${change.a_id}: ${lib.format_decimal_string(change.before.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 })} -> ${lib.format_decimal_string(change.after.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 })} (${(change.delta.gt(0) ? '+' : '') + lib.format_decimal_string(change.delta.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 })})`);
+
+      // sanity check: compare the sum of all rebuilt address balances against the total supply
+      let rebuilt_supply = new Decimal('0'); // satoshis
+
+      for (const [a_id, entry] of totals) {
+        // the coinbase pseudo-address is not a real wallet balance (it only tracks PoW coinbase payouts)
+        if (a_id == 'coinbase')
+          continue;
+
+        rebuilt_supply = rebuilt_supply.sub(new Decimal(entry.sent)).add(new Decimal(entry.received));
+      }
+
+      return Stats.findOne({ coin: coin }, { supply: 1 }).then((stats) => {
+        if (stats && stats.supply) {
+          // stats.supply is stored in whole coins while rebuilt_supply is in satoshis
+          const supply = new Decimal(stats.supply.toString());
+          const rebuilt_coins = rebuilt_supply.div(100000000);
+
+          console.log(` - sum of all rebuilt address balances: ` + lib.format_decimal_string(rebuilt_coins, { minFractionDigits: 2, maxFractionDigits: 8 }));
+          console.log(` - total supply (stats.supply): ` + lib.format_decimal_string(supply, { minFractionDigits: 2, maxFractionDigits: 8 }));
+          console.log(` - unaccounted coins (difference may include supply refresh lag or coins held/burned by addresses without an address doc): ` + lib.format_decimal_string(supply.sub(rebuilt_coins), { minFractionDigits: 2, maxFractionDigits: 8 }));
+        }
+
+        // refresh the richlist + address counts so the site data is current without needing another command
+        console.log('Refreshing richlist data..');
+
+        db.update_richlist('received', function() {
+          console.log('Richlist updated (received)');
+
+          db.update_richlist('balance', function() {
+            console.log('Richlist updated (balance)');
+
+            update_address_count(function() {
+              db.update_last_updated_stats(coin, { richlist_last_updated: Math.floor(new Date() / 1000) }, function(cb) {
+                console.log('Address recount complete');
+
+                return done();
+              });
+            });
+          });
+        });
+      });
+    });
+  }).catch((err) => {
+    if (err && err.message == stopped_error_message)
+      console.log(err.message);
+    else
+      console.log(err);
+
+    return done(false);
+  });
+}
+
 // check options
 if (process.argv[2] == null || process.argv[2] == 'index' || process.argv[2] == 'update') {
   mode = null;
@@ -1166,6 +1533,9 @@ if (process.argv[2] == null || process.argv[2] == 'index' || process.argv[2] == 
       break;
     case 'reindex-last':
       mode = 'reindex-last';
+      break;
+    case 'recount-addresses':
+      mode = 'recount-addresses';
       break;
     default:
       usage();
@@ -1387,6 +1757,12 @@ if (lib.is_locked([database]) == false) {
                   // update_db threw an error so exit
                   exit(1);
                 }
+              });
+            } else if (mode == 'recount-addresses') {
+              // rebuild the address totals from the txes ledger (repairs drifted/incorrect address balances, does not require a daemon connection)
+              recount_addresses(settings.coin.name, function(recount_err) {
+                // exit with an error code if the recount failed
+                exit(recount_err === false ? 1 : 0);
               });
             }
           }
