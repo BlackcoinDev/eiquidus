@@ -267,11 +267,11 @@ function get_block_data_from_wallet(block, res, orphan) {
 }
 
 function get_custom_hash() {
-  return get_file_timestamp('./public/css/custom.scss');
+  return get_file_timestamp('./public/css/custom.min.css');
 }
 
 function get_style_hash() {
-  return get_file_timestamp('./public/css/style.scss');
+  return get_file_timestamp('./public/css/style.min.css');
 }
 
 function get_theme_hash() {

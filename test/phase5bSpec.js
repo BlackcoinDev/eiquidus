@@ -192,4 +192,93 @@ describe('Phase 5B: Frontend Polling & Asset Optimization', function() {
     expect(preloadIdx).toBeLessThan(layoutSrc.indexOf("script(type='text/javascript'"));
     expect(preloadIdx).toBeLessThan(layoutSrc.indexOf('\n  body('));
   });
+
+  it('versions local CSS/JS with served-file ?h=<mtime>, sets immutable only for matching versioned static assets, and sends Cache-Control: no-cache on rendered HTML', function(done) {
+    const layoutSrc = fs.readFileSync(path.join(ROOT, 'views/layout.pug'), 'utf8');
+    expect(layoutSrc).toContain("script(type='text/javascript', src='/js/custom.js' + (customJsHash == null ? '' : '?h=' + customJsHash))");
+
+    const routesSrc = fs.readFileSync(path.join(ROOT, 'routes/index.js'), 'utf8');
+    expect(routesSrc).toContain("get_file_timestamp('./public/css/custom.min.css')");
+    expect(routesSrc).toContain("get_file_timestamp('./public/css/style.min.css')");
+    expect(routesSrc).not.toContain("get_file_timestamp('./public/css/custom.scss')");
+    expect(routesSrc).not.toContain("get_file_timestamp('./public/css/style.scss')");
+
+    const { PassThrough } = require('stream');
+    const http = require('http');
+    const app = require('../app');
+    const expectedCustomJsHash = parseInt(fs.statSync(path.join(ROOT, 'public/js/custom.js')).mtimeMs / 1000, 10);
+
+    function invokeApp(reqPath) {
+      return new Promise((resolve, reject) => {
+        const socket = new PassThrough();
+        socket.remoteAddress = '198.51.100.1';
+        socket.cork = () => {};
+        socket.uncork = () => {};
+
+        const req = new http.IncomingMessage(socket);
+        req.method = 'GET';
+        req.url = reqPath;
+        req.headers = { host: 'example.com' };
+        req._read = () => {};
+        req.push(null);
+
+        const res = new http.ServerResponse(req);
+        const chunks = [];
+        res.assignSocket(socket);
+        res.write = function(chunk, encoding, cb) {
+          if (chunk != null)
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), typeof encoding === 'string' ? encoding : 'utf8'));
+          if (typeof encoding === 'function') encoding();
+          else if (typeof cb === 'function') cb();
+          return true;
+        };
+        res.end = function(chunk, encoding, cb) {
+          if (chunk != null && typeof chunk !== 'function')
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), typeof encoding === 'string' ? encoding : 'utf8'));
+          const body = Buffer.concat(chunks).toString('utf8');
+          if (typeof chunk === 'function') chunk();
+          else if (typeof encoding === 'function') encoding();
+          else if (typeof cb === 'function') cb();
+          resolve({ status: res.statusCode, headers: res.getHeaders(), body });
+          return res;
+        };
+        app(req, res, (err) => (err ? reject(err) : resolve({ status: res.statusCode, headers: res.getHeaders(), body: '' })));
+      });
+    }
+
+    const checks = [
+      invokeApp(`/js/custom.js?h=${expectedCustomJsHash}`),
+      invokeApp('/js/custom.js'),
+      invokeApp('/js/custom.js?h=9999999999'),
+      invokeApp('/__nonexistent_cache_check__')
+    ];
+
+    const styleMinPath = path.join(ROOT, 'public/css/style.min.css');
+    const hasStyleMin = fs.existsSync(styleMinPath);
+    if (hasStyleMin) {
+      const expectedStyleHash = parseInt(fs.statSync(styleMinPath).mtimeMs / 1000, 10);
+      checks.push(invokeApp(`/css/style.min.css?h=${expectedStyleHash}`));
+    }
+
+    Promise.all(checks).then(([versioned, unversioned, wrongHash, htmlResp, styleVersioned]) => {
+      expect(versioned.status).toBe(200);
+      expect(versioned.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+
+      expect(unversioned.status).toBe(200);
+      expect(unversioned.headers['cache-control']).toBe('public, max-age=3600');
+
+      expect(wrongHash.status).toBe(200);
+      expect(wrongHash.headers['cache-control']).toBe('public, max-age=3600');
+
+      expect(htmlResp.status).toBe(404);
+      expect(htmlResp.headers['cache-control']).toBe('no-cache');
+      expect(htmlResp.body).toContain(`/js/custom.js?h=${expectedCustomJsHash}`);
+
+      if (hasStyleMin) {
+        expect(styleVersioned.status).toBe(200);
+        expect(styleVersioned.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      }
+      done();
+    }).catch(done.fail);
+  });
 });

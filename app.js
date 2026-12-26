@@ -215,7 +215,42 @@ app.use(logger('dev'));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
-app.use(express.static(path.join(__dirname, 'public')));
+const { createTtlCache } = require('./lib/cache');
+const staticAssetHashCache = createTtlCache({ ttlMs: 5000, maxEntries: 8 });
+
+function getFileMtimeSeconds(filePath) {
+  const cached = staticAssetHashCache.get(filePath);
+  if (cached !== undefined)
+    return cached;
+  const ts = db.fs.existsSync(filePath) ? parseInt(db.fs.statSync(filePath).mtimeMs / 1000, 10) : null;
+  return staticAssetHashCache.set(filePath, ts);
+}
+
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: function(res, filePath) {
+    const queryHash = (res.req && res.req.query && typeof res.req.query.h === 'string') ? res.req.query.h : null;
+    if (queryHash && /^\d+$/.test(queryHash)) {
+      const expected = getFileMtimeSeconds(filePath);
+      if (expected != null && queryHash === String(expected)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        return;
+      }
+    }
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+  }
+}));
+
+// Ensure rendered HTML pages revalidate after deploys and always have customJsHash for /js/custom.js?h=<mtime>
+app.use(function(req, res, next) {
+  res.locals.customJsHash = getFileMtimeSeconds(path.join(__dirname, 'public', 'js', 'custom.js'));
+  const origRender = res.render.bind(res);
+  res.render = function(view, options, callback) {
+    if (!res.headersSent && !res.getHeader('Cache-Control'))
+      res.setHeader('Cache-Control', 'no-cache');
+    return origRender(view, options, callback);
+  };
+  next();
+});
 
 // per-worker sliding-window rate limiting for public /api/* and expensive /ext/* routes
 if (settings.webserver.rate_limit && settings.webserver.rate_limit.enabled === true) {
@@ -382,7 +417,6 @@ function validate_captcha(captcha_enabled, data, cb) {
   }
 }
 
-const { createTtlCache } = require('./lib/cache');
 const summaryCache = createTtlCache({ ttlMs: 10000, maxEntries: 8 });
 const networkChartCache = createTtlCache({ ttlMs: 15000, maxEntries: 2 });
 let badWordFilterPromise = null;
