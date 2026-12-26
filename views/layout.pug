@@ -8,6 +8,9 @@ html(lang='en')
     meta(name='version', content=settings.explorer_version + (settings.revision == null || settings.revision == '' ? '' : `-${settings.revision}`))
     meta(name='description', content=metaDescription)
     title=(page_title_prefix == null || page_title_prefix == '' ? settings.localization.error_title.replace('{1}', settings.coin.name) : page_title_prefix) + ' - ' + settings.shared_pages.page_title
+    - var hasLogoPanel = [settings.panel1, settings.panel2, settings.panel3, settings.panel4, settings.panel5].indexOf('logo_panel') > -1;
+    if active == 'home' && settings.index_page.show_panels == true && hasLogoPanel && typeof settings.shared_pages.logo === 'string' && settings.shared_pages.logo.trim() !== ''
+      link(rel='preload', as='image', href=settings.shared_pages.logo, fetchpriority='high')
     if settings.shared_pages.favicons.favicon32 != ''
       link(rel='icon', href='/' + settings.shared_pages.favicons.favicon32, sizes='32x32')
     if settings.shared_pages.favicons.favicon128 != ''
@@ -277,6 +280,7 @@ html(lang='en')
         if ($().tooltip) {
           // enable tooltips only if browser supports them
           $('[data-bs-toggle="tooltip"]').tooltip();
+          $('#search-header-button').tooltip({ title: 'Search', placement: 'left' });
         }
       }
       function fixDataTableColumns() {
@@ -339,7 +343,7 @@ html(lang='en')
       });
       $(document).on('click', 'button#search-header-button', function (e) {
         if ($().tooltip)
-          $('#search-header-span').tooltip('hide');
+          $('#search-header-button').tooltip('hide');
       });
       $(window).resize(debounce(function () {
         if (isDocumentReady) {
@@ -1608,7 +1612,7 @@ html(lang='en')
                             span(class=pg.menu_fontawesome_class)
                             span.margin-left-5=pg.menu_title
             if settings.shared_pages.page_header.search.enabled == true && settings.shared_pages.page_header.search.position.toString().toLowerCase() == 'inside-header'
-              span#search-header-span(title='Search', data-bs-toggle='tooltip', data-bs-placement='left')
+              span#search-header-span
                 button#search-header-button(type='button', aria-label='Search', data-bs-toggle='collapse', data-bs-target='#search-navbar-collapse')
                   span.fa-solid.fa-magnifying-glass
         if settings.shared_pages.page_header.search.enabled == true && settings.shared_pages.page_header.search.position.toString().toLowerCase() == 'inside-header'
@@ -1632,7 +1636,7 @@ html(lang='en')
             a#side-header-toggle.side-header-toggle(href='#', aria-label='Expand Menu', aria-expanded='false')
               span.fa-solid.fa-bars(title='Expand Menu', data-bs-toggle='tooltip', data-bs-placement='right', style='width: 24px;')
             if settings.shared_pages.page_header.search.enabled == true && settings.shared_pages.page_header.search.position.toString().toLowerCase() == 'inside-header'
-              span#search-header-span(title='Search', data-bs-toggle='tooltip', data-bs-placement='left')
+              span#search-header-span
                 button#search-header-button(type='button', aria-label='Search', data-bs-toggle='collapse', data-bs-target='#search-navbar-collapse')
                   span.fa-solid.fa-magnifying-glass
         if settings.shared_pages.page_header.search.enabled == true && settings.shared_pages.page_header.search.position.toString().toLowerCase() == 'inside-header'
@@ -1747,7 +1751,6 @@ html(lang='en')
             .col-lg-12
               if showPanels == true
                 - var panelValues = [settings.panel1, settings.panel2, settings.panel3, settings.panel4, settings.panel5];
-                - var hasLogoPanel = panelValues.indexOf('logo_panel') > -1;
                 - var hasStatPanel = panelValues.some(function(p) { return p && p !== '' && p !== 'logo_panel' && p.indexOf('spacer_panel') !== 0; });
                 - var panelRowClass = 'row text-center d-flex justify-content-center' + (hasLogoPanel ? ' panels-row-reserved-logo' : (hasStatPanel ? ' panels-row-reserved-stat' : ''));
                 div(class=panelRowClass)

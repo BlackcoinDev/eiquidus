@@ -172,4 +172,24 @@ describe('Phase 5B: Frontend Polling & Asset Optimization', function() {
     expect(layoutSrc).not.toContain('nethashChart.options.scales.x = timeData.xScale');
     expect(layoutSrc).not.toContain('difficultyChart.options.scales.x = timeData.xScale');
   });
+
+  it('initializes search tooltip on #search-header-button instead of span#search-header-span and conditionally preloads logo_panel LCP', function() {
+    const layoutSrc = fs.readFileSync(path.join(ROOT, 'views/layout.pug'), 'utf8');
+    // Neither top nor side header span#search-header-span may carry tooltip/title attributes
+    expect(layoutSrc).not.toMatch(/span#search-header-span\(/);
+    expect((layoutSrc.match(/^\s*span#search-header-span\s*$/gm) || []).length).toBe(2);
+    expect(layoutSrc).toContain("$('#search-header-button').tooltip({ title: 'Search', placement: 'left' });");
+    expect(layoutSrc).toContain("$('#search-header-button').tooltip('hide');");
+    expect(layoutSrc).not.toContain("$('#search-header-span').tooltip(");
+
+    // Conditional LCP preload only when home + show_panels + logo_panel + non-empty logo
+    expect(layoutSrc).toContain("if active == 'home' && settings.index_page.show_panels == true && hasLogoPanel && typeof settings.shared_pages.logo === 'string' && settings.shared_pages.logo.trim() !== ''");
+    expect(layoutSrc).toContain("link(rel='preload', as='image', href=settings.shared_pages.logo, fetchpriority='high')");
+    // Verify the preload sits early in <head> (before blocking stylesheets and scripts)
+    const preloadIdx = layoutSrc.indexOf("link(rel='preload', as='image'");
+    expect(preloadIdx).toBeGreaterThan(-1);
+    expect(preloadIdx).toBeLessThan(layoutSrc.indexOf("link(rel='stylesheet'"));
+    expect(preloadIdx).toBeLessThan(layoutSrc.indexOf("script(type='text/javascript'"));
+    expect(preloadIdx).toBeLessThan(layoutSrc.indexOf('\n  body('));
+  });
 });
