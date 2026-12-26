@@ -12,6 +12,7 @@ var express = require('express'),
     ratelimit = require('./lib/ratelimit'),
     package_metadata = require('./package.json');
 var app = express();
+app.disable('x-powered-by');
 app.locals.safeJson = security.safeJson;
 app.set('trust proxy', settings.webserver.trust_proxy === undefined ? false : settings.webserver.trust_proxy);
 var apiAccessList = [];

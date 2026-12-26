@@ -272,6 +272,7 @@ describe('Phase 5B: Frontend Polling & Asset Optimization', function() {
 
       expect(htmlResp.status).toBe(404);
       expect(htmlResp.headers['cache-control']).toBe('no-cache');
+      expect(htmlResp.headers['x-powered-by']).toBeUndefined();
       expect(htmlResp.body).toContain(`/js/custom.js?h=${expectedCustomJsHash}`);
 
       if (hasStyleMin) {
