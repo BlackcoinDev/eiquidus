@@ -382,21 +382,27 @@ function validate_captcha(captcha_enabled, data, cb) {
   }
 }
 
+const { createTtlCache } = require('./lib/cache');
+const summaryCache = createTtlCache({ ttlMs: 10000, maxEntries: 8 });
+const networkChartCache = createTtlCache({ ttlMs: 15000, maxEntries: 2 });
+let badWordFilterPromise = null;
+
 function filter_bad_words(msg, cb) {
   // check if the bad-words filter is enabled
   if (settings.claim_address_page.enable_bad_word_filter == true) {
-    // import the bad-words dependency
-    import('bad-words').then(function(module) {
-      // load the bad-words filter
-      const bad_word_lib = module.Filter;
-      const bad_word_filter = new bad_word_lib();
-
-       // return the filtered msg
-      return cb(null, bad_word_filter.clean(msg));
-    })
-    .catch(function(err) {
-      return cb(err, null);
-    });
+    // Load and instantiate bad-words Filter once and reuse across requests
+    if (!badWordFilterPromise) {
+      badWordFilterPromise = import('bad-words').then(function(module) {
+        const FilterClass = module.Filter;
+        return new FilterClass();
+      }).catch(function(err) {
+        badWordFilterPromise = null;
+        throw err;
+      });
+    }
+    badWordFilterPromise
+      .then((filter) => cb(null, filter.clean(msg)))
+      .catch((err) => cb(err, null));
   } else {
     // return the msg without filtering for bad words
     return cb(null, msg);
@@ -913,14 +919,27 @@ app.use('/ext/getsummary', function(req, res) {
   if (apiEnabled || isInternal) {
     // check if this is a footer-only method that should only return the connection count and block count
     if (req.headers['footer-only'] != null && req.headers['footer-only'] == 'true') {
+      const cachedFooter = summaryCache.get('footer');
+      if (cachedFooter !== undefined) {
+        res.send(cachedFooter);
+        return;
+      }
       // only return the connection count and block count
       get_connection_and_block_counts(true, function(connections, blockcount) {
-        res.send({
+        const payload = {
           connections: (connections ? connections : '-'),
           blockcount: (blockcount ? blockcount : '-')
-        });
+        };
+        summaryCache.set('footer', payload);
+        res.send(payload);
       });
     } else {
+      const cacheKey = isInternal ? 'internal' : 'public';
+      const cachedSummary = summaryCache.get(cacheKey);
+      if (cachedSummary !== undefined) {
+        res.send(cachedSummary);
+        return;
+      }
       // get the connection and block counts only if this is NOT an internal call
       get_connection_and_block_counts(!isInternal, function(connections, blockcount) {
         lib.get_hashrate(function(hashrate) {
@@ -992,6 +1011,7 @@ app.use('/ext/getsummary', function(req, res) {
                   send_data.hashrate = lib.format_decimal_string(hashrateDec, { minFractionDigits: 2, maxFractionDigits: 8 });
                 }
 
+                summaryCache.set(cacheKey, send_data);
                 res.send(send_data);
               });
             });
@@ -1172,10 +1192,16 @@ app.use('/ext/getlastupdated/:section', function(req, res) {
 });
 
 app.use('/ext/getnetworkchartdata', function(req, res) {
+  const cached = networkChartCache.get('chart');
+  if (cached !== undefined) {
+    res.send(cached);
+    return;
+  }
   db.get_network_chart_data(function(data) {
-    if (data)
+    if (data) {
+      networkChartCache.set('chart', data);
       res.send(data);
-    else
+    } else
       res.send();
   });
 });
@@ -1529,6 +1555,10 @@ function closeTlsResources() {
 app._startTlsServer = startTlsServer;
 app._closeTlsResources = closeTlsResources;
 app._reloadTlsContext = reloadTlsContext;
+app._clearResponseCaches = function() {
+  summaryCache.clear();
+  networkChartCache.clear();
+};
 
 // get the latest git commit id (if exists)
 exec('git rev-parse HEAD', (err, stdout, stderr) => {

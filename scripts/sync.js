@@ -863,7 +863,7 @@ function block_sync(reindex, stats) {
   // check if the sync msg should be shown
   check_show_sync_message(count - last);
 
-  blkSync.update_tx_db(settings.coin.name, last, count, stats.txes, settings.sync.update_timeout, 0, function(_txes, syncErr) {
+  blkSync.update_tx_db(settings.coin.name, last, count, stats.txes, settings.sync.update_timeout, 0, function(_txes, syncErr, syncMeta) {
     // check if the script stopped prematurely or hit a fatal sync error
     if (syncErr) {
       console.error(`${(reindex ? 'Reindex' : 'Block sync')} failed:`, syncErr.message || syncErr);
@@ -872,8 +872,23 @@ function block_sync(reindex, stats) {
       console.log(`${(reindex ? 'Reindex' : 'Block sync')} was stopped prematurely`);
       exit(1);
     } else {
+      const blocksMutated = Boolean(syncMeta && syncMeta.blocksMutated);
       // update blockchain_last_updated value
-      db.update_last_updated_stats(settings.coin.name, { blockchain_last_updated: Math.floor(new Date() / 1000) }, function(cb) {
+      db.update_last_updated_stats(settings.coin.name, { blockchain_last_updated: Math.floor(new Date() / 1000) }, function() {
+        if (blkSync.shouldSkipPostSyncWork({
+          reindex,
+          count,
+          last,
+          orphanIndex: stats.orphan_index,
+          orphanCurrent: stats.orphan_current,
+          blocksMutated
+        })) {
+          // Skip expensive orphan scans, richlist rebuilds, and full Address.countDocuments() when nothing changed
+          db.remove_sync_message();
+          console.log('Block sync complete (0 new blocks; skipped richlist/orphan scans, block: %s)', last);
+          exit(0);
+          return;
+        }
         // fix data from orphaned blocks
         update_orphans(stats.orphan_index, stats.orphan_current, count, settings.sync.update_timeout, function() {
           // check if the script stopped prematurely
@@ -1245,17 +1260,9 @@ function recount_addresses(coin, done) {
 
     return aggregate_totals();
   }).then(() => {
-    // only compare/write address entries present in the ledger (skip the coinbase pseudo-address)
-    const address_entries = [];
-
-    for (const entry of totals) {
-      if (entry[0] != 'coinbase')
-        address_entries.push(entry);
-    }
-
     console.log('Comparing rebuilt totals with stored address balances..');
 
-    // compare and write addresses in bounded chunks so large address collections don't exhaust memory
+    // Stream totals Map directly in bounded chunks without duplicating the full Map into an array
     const rebuild_batch_size = 5000;
     const rebuild_log_interval = 20000;
     const balance_changes = [];
@@ -1281,94 +1288,106 @@ function recount_addresses(coin, done) {
       }
     }
 
-    async function process_address_batches() {
-      for (let start = 0; start < address_entries.length; start += rebuild_batch_size) {
-        check_stopped();
+    async function flush_chunk(chunk) {
+      if (chunk.length === 0)
+        return;
+      check_stopped();
+      const chunk_ids = chunk.map(([a_id]) => a_id);
 
-        const chunk = address_entries.slice(start, start + rebuild_batch_size);
-        const chunk_ids = chunk.map(([a_id]) => a_id);
+      // fetch only the stored address docs for this chunk
+      const existing_docs = await Address.find({ a_id: { $in: chunk_ids } }, { a_id: 1, received: 1, sent: 1, balance: 1 }).lean().exec();
+      const existing = new Map();
 
-        // fetch only the stored address docs for this chunk
-        const existing_docs = await Address.find({ a_id: { $in: chunk_ids } }, { a_id: 1, received: 1, sent: 1, balance: 1 }).lean().exec();
-        const existing = new Map();
+      for (const doc of existing_docs) {
+        existing.set(doc.a_id, {
+          received: doc.received.toString(),
+          sent: doc.sent.toString(),
+          balance: doc.balance.toString()
+        });
+      }
 
-        for (const doc of existing_docs) {
-          existing.set(doc.a_id, {
-            received: doc.received.toString(),
-            sent: doc.sent.toString(),
-            balance: doc.balance.toString()
-          });
-        }
+      const write_batch = [];
 
-        const write_batch = [];
+      for (const [a_id, entry] of chunk) {
+        const received = new Decimal(entry.received);
+        const sent = new Decimal(entry.sent);
+        const rebuilt_balance = received.sub(sent);
 
-        for (const [a_id, entry] of chunk) {
-          const received = new Decimal(entry.received);
-          const sent = new Decimal(entry.sent);
-          const rebuilt_balance = received.sub(sent);
+        // compare with the current stored totals
+        const prev = existing.get(a_id);
+        let needs_update = false;
 
-          // compare with the current stored totals
-          const prev = existing.get(a_id);
-          let needs_update = false;
+        if (prev == null) {
+          // this address doc didn't exist before and will now be created
+          added_count++;
+          needs_update = true;
+        } else {
+          const prev_balance = new Decimal(prev.balance);
+          const balance_delta = rebuilt_balance.sub(prev_balance);
 
-          if (prev == null) {
-            // this address doc didn't exist before and will now be created
-            added_count++;
+          // check if the running totals drifted from the ledger
+          if (!balance_delta.isZero() || new Decimal(prev.received).sub(received).abs().gt(0) || new Decimal(prev.sent).sub(sent).abs().gt(0)) {
+            changed_count++;
             needs_update = true;
-          } else {
-            const prev_balance = new Decimal(prev.balance);
-            const balance_delta = rebuilt_balance.sub(prev_balance);
 
-            // check if the running totals drifted from the ledger
-            if (!balance_delta.isZero() || new Decimal(prev.received).sub(received).abs().gt(0) || new Decimal(prev.sent).sub(sent).abs().gt(0)) {
-              changed_count++;
-              needs_update = true;
-
-              add_balance_change({ a_id: a_id, before: prev_balance, after: rebuilt_balance, delta: balance_delta });
-            }
+            add_balance_change({ a_id: a_id, before: prev_balance, after: rebuilt_balance, delta: balance_delta });
           }
-
-          // skip addresses whose stored totals already match the ledger
-          if (!needs_update)
-            continue;
-
-          write_batch.push({
-            updateOne: {
-              filter: { a_id: a_id },
-              update: {
-                $setOnInsert: { a_id: a_id },
-                $set: {
-                  received: mongoose.Types.Decimal128.fromString(received.toString()),
-                  sent: mongoose.Types.Decimal128.fromString(sent.toString()),
-                  balance: mongoose.Types.Decimal128.fromString(rebuilt_balance.toString())
-                }
-              },
-              upsert: true
-            }
-          });
         }
 
-        if (write_batch.length === 0)
+        // skip addresses whose stored totals already match the ledger
+        if (!needs_update)
           continue;
 
-        try {
-          // write the rebuilt totals for this chunk of addresses
-          await Address.bulkWrite(write_batch, { ordered: false, writeConcern: { w: 1 } });
-          processed += write_batch.length;
-
-          // show the number of records processed every once in a while
-          if (processed >= next_log_at) {
-            console.log('Rebuilt ' + processed + ' address(es)..');
-            next_log_at = (Math.floor(processed / rebuild_log_interval) + 1) * rebuild_log_interval;
+        write_batch.push({
+          updateOne: {
+            filter: { a_id: a_id },
+            update: {
+              $setOnInsert: { a_id: a_id },
+              $set: {
+                received: mongoose.Types.Decimal128.fromString(received.toString()),
+                sent: mongoose.Types.Decimal128.fromString(sent.toString()),
+                balance: mongoose.Types.Decimal128.fromString(rebuilt_balance.toString())
+              }
+            },
+            upsert: true
           }
-        } catch (err) {
-          console.log(err);
+        });
+      }
 
-          failed_batches++;
+      if (write_batch.length === 0)
+        return;
 
-          // continue with the remaining batches (the recount is idempotent so it can be safely run again to retry errored batches)
+      try {
+        // write the rebuilt totals for this chunk of addresses
+        await Address.bulkWrite(write_batch, { ordered: false, writeConcern: { w: 1 } });
+        processed += write_batch.length;
+
+        // show the number of records processed every once in a while
+        if (processed >= next_log_at) {
+          console.log('Rebuilt ' + processed + ' address(es)..');
+          next_log_at = (Math.floor(processed / rebuild_log_interval) + 1) * rebuild_log_interval;
+        }
+      } catch (err) {
+        console.log(err);
+        failed_batches++;
+        // continue with the remaining batches (the recount is idempotent so it can be safely run again to retry errored batches)
+      }
+    }
+
+    async function process_address_batches() {
+      let chunk = [];
+      for (const entry of totals) {
+        // skip the coinbase pseudo-address
+        if (entry[0] == 'coinbase')
+          continue;
+        chunk.push(entry);
+        if (chunk.length >= rebuild_batch_size) {
+          await flush_chunk(chunk);
+          chunk = [];
         }
       }
+      if (chunk.length > 0)
+        await flush_chunk(chunk);
     }
 
     return process_address_batches().then(async () => {

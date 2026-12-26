@@ -379,6 +379,8 @@ describe('Phase 2 HTTP, RPC, rate limiter, and crash fixes', function() {
         db.get_stats = (coin, cb) => cb(statsDoc);
         explorer.get_masternodecount = (cb) => cb(null);
         explorer.get_difficulty = (cb) => cb(3.25);
+        if (typeof app._clearResponseCaches === 'function')
+          app._clearResponseCaches();
 
         const res = await invokeApp(app, { url: '/ext/getsummary/internal' });
         expect(res.status).toEqual(200);
@@ -429,6 +431,8 @@ describe('Phase 2 HTTP, RPC, rate limiter, and crash fixes', function() {
         db.get_stats = (coin, cb) => cb(null);
         explorer.get_masternodecount = (cb) => cb(null);
         explorer.get_difficulty = (cb) => cb({ 'proof-of-stake': 12.345 });
+        if (typeof app._clearResponseCaches === 'function')
+          app._clearResponseCaches();
 
         const res = await invokeApp(app, { url: '/ext/getsummary/internal' });
         expect(res.status).toEqual(200);

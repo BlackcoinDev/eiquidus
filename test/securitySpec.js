@@ -616,7 +616,9 @@ describe('Phase 1 security hardening', function() {
 
       ClaimAddress.findOne = function(filter) {
         capturedFilter = filter;
-        return Promise.resolve({ a_id: filter.a_id, claim_name: 'Alice' });
+        return {
+          lean: () => Promise.resolve({ a_id: filter.a_id, claim_name: 'Alice' })
+        };
       };
 
       const upper = 'BLK1QXY2KGDYGJRSQTZQ2N0YRF2493P83KKFJHX0WLH';

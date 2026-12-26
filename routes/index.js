@@ -201,11 +201,15 @@ function send_claimaddress_data(res, hash, claim_name) {
   );
 }
 
+const { createTtlCache } = require('../lib/cache');
+const fileTimestampCache = createTtlCache({ ttlMs: 5000, maxEntries: 32 });
+
 function get_file_timestamp(file_name) {
-  if (db.fs.existsSync(file_name))
-    return parseInt(db.fs.statSync(file_name).mtimeMs / 1000);
-  else
-    return null;
+  const cached = fileTimestampCache.get(file_name);
+  if (cached !== undefined)
+    return cached;
+  const ts = db.fs.existsSync(file_name) ? parseInt(db.fs.statSync(file_name).mtimeMs / 1000) : null;
+  return fileTimestampCache.set(file_name, ts);
 }
 
 function get_last_updated_date(show_last_updated, last_updated_field, cb) {
