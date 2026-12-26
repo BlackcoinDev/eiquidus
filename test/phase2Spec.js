@@ -285,6 +285,15 @@ describe('Phase 2 HTTP, RPC, rate limiter, and crash fixes', function() {
       expect((await invokeApp(nodeapi.app, '/getblockhash?height=abc')).status).toEqual(400);
       expect((await invokeApp(nodeapi.app, '/getrawtransaction?txid=short')).status).toEqual(400);
 
+      const txid = '8c56c1eb934a6e41b61590a3d16146eddc5455a4fe46418726f67d355429f05e';
+      for (const [q, expected] of [['0', 0], ['1', 1], ['2', 2], ['true', 1], ['false', 0]]) {
+        const r = await invokeApp(nodeapi.app, `/getrawtransaction?txid=${txid}&decrypt=${q}`);
+        expect(r.status).toEqual(200);
+        expect(lastCmd[0].params).toEqual([txid, expected]);
+      }
+      expect((await invokeApp(nodeapi.app, `/getrawtransaction?txid=${txid}&decrypt=3`)).status).toEqual(400);
+      expect((await invokeApp(nodeapi.app, `/getrawtransaction?txid=${txid}&decrypt=maybe`)).status).toEqual(400);
+
       // %25 decodes once in Express to literal '%', which used to throw URIError on duplicate decodeURIComponent
       const res = await invokeApp(nodeapi.app, '/verifymessage?address=B62qre3erTHsQckNu8F7B5p2A1G9vK8z11&signature=abc%25def%20ghi&message=hi');
       expect(res.status).toEqual(200);
