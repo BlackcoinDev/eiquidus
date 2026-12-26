@@ -125,4 +125,41 @@ describe('Phase 5B: Frontend Polling & Asset Optimization', function() {
       expect(src).toContain("alt=settings.coin.name + ' Logo', width='48', height='48'");
     }
   });
+
+  it('defers all 5 Chart.js scripts in order, wraps reward.pug charts in ready(), and reserves chart/panel heights', function() {
+    const layoutSrc = fs.readFileSync(path.join(ROOT, 'views/layout.pug'), 'utf8');
+    const chartScripts = [
+      'chart.js@4.4.7/dist/chart.umd.min.js',
+      'chartjs-chart-financial@0.1.1/dist/chartjs-chart-financial.min.js',
+      'chartjs-plugin-crosshair@v2.0.5/build/chartjs-plugin-crosshair.min.js',
+      'chartjs-adapter-luxon@1.3.1',
+      'chartjs-plugin-annotation@3.1.0/dist/chartjs-plugin-annotation.min.js'
+    ];
+    let lastPos = -1;
+    const lines = layoutSrc.split(/\r?\n/);
+    for (const marker of chartScripts) {
+      const idx = lines.findIndex((l) => l.includes(marker));
+      expect(idx).toBeGreaterThan(lastPos);
+      expect(lines[idx]).toMatch(/,\s*defer\)/);
+      expect(lines[idx]).not.toMatch(/\basync\b/);
+      lastPos = idx;
+    }
+
+    expect(layoutSrc).toContain('.panels-row-reserved-logo { min-height: 128px; }');
+    expect(layoutSrc).toContain('.panels-row-reserved-stat { min-height: 108px; }');
+    expect(layoutSrc).not.toContain("$('#nethashChartParent').fadeIn()");
+    expect(layoutSrc).not.toContain("$('#difficultyChartParent').fadeIn()");
+
+    const rewardSrc = fs.readFileSync(path.join(ROOT, 'views/reward.pug'), 'utf8');
+    expect((rewardSrc.match(/\$\(document\)\.ready\(function\(\)/g) || []).length).toBeGreaterThanOrEqual(3);
+    expect(rewardSrc).toContain("new Chart(ctx, { type: 'doughnut'");
+    expect(rewardSrc).toContain("new Chart(ctx, { type: 'line'");
+
+    const nhSrc = fs.readFileSync(path.join(ROOT, 'views/includes/nethash_chart.pug'), 'utf8');
+    const dfSrc = fs.readFileSync(path.join(ROOT, 'views/includes/difficulty_chart.pug'), 'utf8');
+    expect(nhSrc).not.toContain('display:none');
+    expect(dfSrc).not.toContain('display:none');
+    expect(() => pug.compileFile(path.join(ROOT, 'views/includes/nethash_chart.pug'))).not.toThrow();
+    expect(() => pug.compileFile(path.join(ROOT, 'views/includes/difficulty_chart.pug'))).not.toThrow();
+  });
 });

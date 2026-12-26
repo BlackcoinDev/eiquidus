@@ -49,6 +49,10 @@ html(lang='en')
       div#difficultyChartParent canvas {
         width: 100% !important;
       }
+      @media (min-width: 992px) {
+        .panels-row-reserved-logo { min-height: 128px; }
+        .panels-row-reserved-stat { min-height: 108px; }
+      }
     script(type='text/javascript', src='https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js', integrity='sha512-v2CJ7UaYy4JwqLDIrZUI/4hqeoQieOmAZNXBeQyjo21dadnwR+8ZaIJVT8EE2iyI61OV8e6M8PP2/4hpQINQ/g==', crossorigin='anonymous', referrerpolicy='no-referrer')
     script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js', integrity='sha384-ka7Sk0Gln4gmtz2MlQnikT1wXgYsOg+OMhuP+IlRH9sENBO0LRn5q+8nbTov4+1p', crossorigin='anonymous')
     script(type='text/javascript', src='/js/custom.js')
@@ -195,14 +199,14 @@ html(lang='en')
     if active == 'home' || active == 'address' || active == 'block' || active == 'markets' || active == 'masternodes' || active == 'movement' || active == 'network' || active == 'orphans' || active == 'reward' || active == 'richlist' || active == 'tx'
       include ./includes/common.pug
     if active == 'markets' || active == 'richlist' || active == 'reward' || showNethashChart == true || showDifficultyChart == true
-      script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js', integrity='sha384-vsrfeLOOY6KuIYKDlmVH5UiBmgIdB1oEf7p01YgWHuqmOHfZr374+odEv96n9tNC', crossorigin='anonymous', referrerpolicy='no-referrer')
+      script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js', integrity='sha384-vsrfeLOOY6KuIYKDlmVH5UiBmgIdB1oEf7p01YgWHuqmOHfZr374+odEv96n9tNC', crossorigin='anonymous', referrerpolicy='no-referrer', defer)
     if active == 'markets'
-      script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/chartjs-chart-financial@0.1.1/dist/chartjs-chart-financial.min.js', integrity='sha384-elIw5jAwGpYjdlRvfI/lttdMkYz0NmTHFcCpQN62ztww5KWfnZby4PZwnKlVXywY', crossorigin='anonymous', referrerpolicy='no-referrer')
+      script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/chartjs-chart-financial@0.1.1/dist/chartjs-chart-financial.min.js', integrity='sha384-elIw5jAwGpYjdlRvfI/lttdMkYz0NmTHFcCpQN62ztww5KWfnZby4PZwnKlVXywY', crossorigin='anonymous', referrerpolicy='no-referrer', defer)
     if active == 'markets' || showNethashChart == true || showDifficultyChart == true
-      script(type='text/javascript', src='https://cdn.jsdelivr.net/gh/joeuhren/chartjs-plugin-crosshair@v2.0.5/build/chartjs-plugin-crosshair.min.js', integrity='sha384-hImK/l6/FtWg+mbUOXprlR8F5LPbHggonjv5vSMdRifHgVNOVSg3TCsQezUSrLsV', crossorigin='anonymous', referrerpolicy='no-referrer')
-      script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1.3.1', integrity='sha384-7cWzHabR6ZyfMWzZgVssYaOQRTccHUWZ0F09AanlF3RAJ/JNyFnIma2JTYIVKEUP', crossorigin='anonymous', referrerpolicy='no-referrer')
+      script(type='text/javascript', src='https://cdn.jsdelivr.net/gh/joeuhren/chartjs-plugin-crosshair@v2.0.5/build/chartjs-plugin-crosshair.min.js', integrity='sha384-hImK/l6/FtWg+mbUOXprlR8F5LPbHggonjv5vSMdRifHgVNOVSg3TCsQezUSrLsV', crossorigin='anonymous', referrerpolicy='no-referrer', defer)
+      script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1.3.1', integrity='sha384-7cWzHabR6ZyfMWzZgVssYaOQRTccHUWZ0F09AanlF3RAJ/JNyFnIma2JTYIVKEUP', crossorigin='anonymous', referrerpolicy='no-referrer', defer)
     if showNethashChart == true || showDifficultyChart == true
-      script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.1.0/dist/chartjs-plugin-annotation.min.js', integrity='sha384-3N9GHhCtN3CQef6tNfqgZlv7sQLYIkcChN+uaTZ7xVdzKYp/SjBNPxa92+hM7EAY', crossorigin='anonymous', referrerpolicy='no-referrer')
+      script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.1.0/dist/chartjs-plugin-annotation.min.js', integrity='sha384-3N9GHhCtN3CQef6tNfqgZlv7sQLYIkcChN+uaTZ7xVdzKYp/SjBNPxa92+hM7EAY', crossorigin='anonymous', referrerpolicy='no-referrer', defer)
     - var sideBarClasses = [];
     if settings.shared_pages.page_header.bgcolor != null && settings.shared_pages.page_header.bgcolor != ''
       - sideBarClasses.push('bg-' + settings.shared_pages.page_header.bgcolor);
@@ -909,8 +913,6 @@ html(lang='en')
 
             if (maxSavedRecords == 0)
               nethashChart.options.scales.x = timeData.xScale;
-
-            $('#nethashChartParent').fadeIn();
           } else {
             nethashChart.data.labels = (maxSavedRecords == 0 ? timeData.hourData.map(function(a) {return a.tick;}) : result.map(function(a) {return a.blockindex;}));
             nethashChart.data.datasets = netHashDataSet;
@@ -1082,8 +1084,6 @@ html(lang='en')
 
             if (maxSavedRecords == 0)
               difficultyChart.options.scales.x = timeData.xScale;
-
-            $('#difficultyChartParent').fadeIn();
           } else {
             difficultyChart.data.labels = (maxSavedRecords == 0 ? timeData.hourData.map(function(a) {return a.tick;}) : result.map(function(a) {return a.blockindex;}));
             difficultyChart.data.datasets = diffDataSets;
@@ -1746,7 +1746,11 @@ html(lang='en')
           if showPanels == true || (settings.shared_pages.page_header.search.enabled == true && settings.shared_pages.page_header.search.position.toString().toLowerCase() == 'below-header')
             .col-lg-12
               if showPanels == true
-                .row.text-center.d-flex.justify-content-center
+                - var panelValues = [settings.panel1, settings.panel2, settings.panel3, settings.panel4, settings.panel5];
+                - var hasLogoPanel = panelValues.indexOf('logo_panel') > -1;
+                - var hasStatPanel = panelValues.some(function(p) { return p && p !== '' && p !== 'logo_panel' && p.indexOf('spacer_panel') !== 0; });
+                - var panelRowClass = 'row text-center d-flex justify-content-center' + (hasLogoPanel ? ' panels-row-reserved-logo' : (hasStatPanel ? ' panels-row-reserved-stat' : ''));
+                div(class=panelRowClass)
                   div(class="col-lg-2 col-lg-offset-" + settings.paneloffset)
                     - if (settings.panel1 != '') {
                       .card.card-default.border-0.d-lg-block.d-block.cardSpacer(id='pnlOne')
