@@ -2,6 +2,7 @@ const EventEmitter = require('events');
 const http = require('http');
 const nodeapi = require('../lib/nodeapi');
 const settings = require('../lib/settings');
+const { createMockRpcClient } = require('./fixtures/sampleFixtures');
 
 const VALID_HASH = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 const VALID_TXID = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
@@ -79,9 +80,12 @@ describe('nodeapi', function() {
   let mockResponse;
   let mockErr;
   let origMaxVerbose;
+  let origGetblockCmd;
+  let rpcClient;
 
   beforeAll(function() {
     origMaxVerbose = settings.api_page.public_apis.rpc.getblock.max_verbose;
+    origGetblockCmd = settings.api_cmds.getblock;
 
     const apiAccessList = [];
     Object.keys(settings.api_cmds).forEach(function(key) {
@@ -90,17 +94,36 @@ describe('nodeapi', function() {
     });
     nodeapi.setAccess('only', apiAccessList);
 
-    nodeapi.setWalletDetails({
-      rpc: true,
-      cmd: function(command, cb) {
-        lastCmd = command;
-        cb(mockErr, mockResponse);
-      }
+    const dispatch = (params) => {
+      if (mockErr)
+        return mockErr;
+      return mockResponse;
+    };
+
+    rpcClient = createMockRpcClient({
+      getblock: dispatch,
+      getblockheader: dispatch,
+      getblockstats: dispatch,
+      getchaintxstats: dispatch,
+      gettxout: dispatch,
+      getpeerinfo: dispatch,
+      getstakinginfo: dispatch,
+      getmempoolinfo: dispatch,
+      getchaintips: dispatch
     });
+
+    const origCmd = rpcClient.cmd;
+    rpcClient.cmd = function(command, cb) {
+      lastCmd = command;
+      return origCmd(command, cb);
+    };
+
+    nodeapi.setWalletDetails(rpcClient);
   });
 
   afterAll(function() {
     settings.api_page.public_apis.rpc.getblock.max_verbose = origMaxVerbose;
+    settings.api_cmds.getblock = origGetblockCmd;
   });
 
   beforeEach(function() {
@@ -108,6 +131,7 @@ describe('nodeapi', function() {
     mockResponse = { ok: true };
     mockErr = null;
     settings.api_page.public_apis.rpc.getblock.max_verbose = 1;
+    settings.api_cmds.getblock = origGetblockCmd;
   });
 
   describe('getblock verbosity cap and validation', function() {
@@ -197,6 +221,15 @@ describe('nodeapi', function() {
       expect(res.status).toEqual(200);
       expect(lastCmd).toEqual([{ method: 'getblock', params: [VALID_HASH, 1] }]);
     });
+
+    it('rejects fixed RPC parameters in api_cmds.getblock so max_verbose cannot be bypassed', async function() {
+      settings.api_cmds.getblock = 'getblock 2';
+
+      const res = await invokeApp(nodeapi.app, `/getblock?hash=${VALID_HASH}`);
+      expect(res.status).toEqual(400);
+      expect(res.body.error).toContain('Fixed RPC parameters are not allowed');
+      expect(lastCmd).toBeNull();
+    });
   });
 
   describe('new RPC parameter validators', function() {
@@ -214,13 +247,23 @@ describe('nodeapi', function() {
       expect(lastCmd).toEqual([{ method: 'getblockheader', params: [VALID_HASH, false] }]);
     });
 
-    it('validates getblockstats hash_or_height and stats list', async function() {
+    it('validates getblockstats hash_or_height and known stats list', async function() {
       let res = await invokeApp(nodeapi.app, '/getblockstats?hash_or_height=-1');
       expect(res.status).toEqual(400);
       expect(lastCmd).toBeNull();
 
       res = await invokeApp(nodeapi.app, '/getblockstats?hash_or_height=100&stats=bad-stat!');
       expect(res.status).toEqual(400);
+      expect(lastCmd).toBeNull();
+
+      res = await invokeApp(nodeapi.app, '/getblockstats?hash_or_height=100&stats=notafield');
+      expect(res.status).toEqual(400);
+      expect(res.body.error).toEqual('Invalid stats parameter');
+      expect(lastCmd).toBeNull();
+
+      res = await invokeApp(nodeapi.app, '/getblockstats?hash_or_height=100&stats=feerate_percentiles');
+      expect(res.status).toEqual(400);
+      expect(res.body.error).toEqual('Invalid stats parameter');
       expect(lastCmd).toBeNull();
 
       res = await invokeApp(nodeapi.app, '/getblockstats?hash_or_height=100&stats=height,txs,totalfee');
@@ -230,6 +273,16 @@ describe('nodeapi', function() {
       res = await invokeApp(nodeapi.app, `/getblockstats?hash_or_height=${VALID_HASH}`);
       expect(res.status).toEqual(200);
       expect(lastCmd).toEqual([{ method: 'getblockstats', params: [VALID_HASH] }]);
+    });
+
+    it('translates daemon invalid-parameter RPC errors (-8 / -32602) into HTTP 400 JSON', async function() {
+      const rpcErr = new Error('Invalid selected statistic');
+      rpcErr.code = -8;
+      mockErr = rpcErr;
+
+      const res = await invokeApp(nodeapi.app, '/getblockstats?hash_or_height=100');
+      expect(res.status).toEqual(400);
+      expect(res.body.error).toEqual('Invalid selected statistic');
     });
 
     it('validates getchaintxstats optional nblocks and blockhash', async function() {
@@ -303,18 +356,23 @@ describe('nodeapi', function() {
       expect(res.body.loaded).toBeUndefined();
     });
 
-    it('filters getchaintips to active and valid-fork tips only', async function() {
+    it('filters getchaintips to active and valid-fork tips with branchlen > 2 only', async function() {
       mockResponse = [
         { height: 1000, hash: VALID_HASH, branchlen: 0, status: 'active' },
+        { height: 999, hash: VALID_TXID, branchlen: 1, status: 'valid-fork' },
         { height: 998, hash: VALID_TXID, branchlen: 2, status: 'valid-fork' },
-        { height: 950, hash: VALID_TXID, branchlen: 1, status: 'valid-headers' },
-        { height: 900, hash: VALID_TXID, branchlen: 1, status: 'headers-only' },
-        { height: 800, hash: VALID_TXID, branchlen: 1, status: 'invalid' }
+        { height: 997, hash: VALID_TXID, branchlen: 3, status: 'valid-fork' },
+        { height: 950, hash: VALID_TXID, branchlen: 4, status: 'valid-headers' },
+        { height: 900, hash: VALID_TXID, branchlen: 5, status: 'headers-only' },
+        { height: 800, hash: VALID_TXID, branchlen: 6, status: 'invalid' }
       ];
       const res = await invokeApp(nodeapi.app, '/getchaintips');
       expect(res.status).toEqual(200);
       expect(res.body.length).toEqual(2);
-      expect(res.body.map((t) => t.status)).toEqual(['active', 'valid-fork']);
+      expect(res.body.map((t) => ({ status: t.status, branchlen: t.branchlen }))).toEqual([
+        { status: 'active', branchlen: 0 },
+        { status: 'valid-fork', branchlen: 3 }
+      ]);
     });
   });
 });

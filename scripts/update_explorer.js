@@ -18,7 +18,12 @@ function init_database(cb) {
   // connect to mongo database
   db.connect(null, function() {
     // initialize the database
-    db.initialize_data_startup(function() {
+    db.initialize_data_startup(function(initErr) {
+      if (initErr) {
+        console.error('Aborting explorer reload due to database initialization error:', initErr);
+        process.exit(1);
+      }
+
       // finish the database init
       return cb(null);
     });

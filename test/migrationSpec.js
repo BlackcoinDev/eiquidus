@@ -1,4 +1,5 @@
 const db = require('../lib/database');
+const { createSampleDbDocuments } = require('./fixtures/sampleFixtures');
 
 function createInMemoryCollection(initialDocs) {
   const docs = initialDocs.map((d) => Object.assign({}, d));
@@ -52,7 +53,7 @@ function createInMemoryCollection(initialDocs) {
       const doc = docs.find((d) => matches(d, filter));
       if (doc && update.$set)
         Object.assign(doc, update.$set);
-      return Promise.resolve({ acknowledged: true, modifiedCount: doc ? 1 : 0 });
+      return Promise.resolve({ acknowledged: true, matchedCount: doc ? 1 : 0, modifiedCount: doc ? 1 : 0 });
     }
   };
 }
@@ -225,9 +226,8 @@ describe('database migrations', function() {
     });
 
     it('re-runs migrations when targetVersion is bumped', function(done) {
-      const statsModel = createInMemoryCollection([
-        { coin: 'Blackcoin', schema_version: 1 }
-      ]);
+      const sample = createSampleDbDocuments();
+      const statsModel = createInMemoryCollection([sample.stats]);
       let ran = 0;
 
       db.run_schema_migrations('Blackcoin', function(err, result) {
@@ -243,6 +243,69 @@ describe('database migrations', function() {
         steps: [
           (next) => { ran++; next(null); }
         ]
+      });
+    });
+
+    it('returns an error when no Stats document exists for the coin', function(done) {
+      const statsModel = createInMemoryCollection([]);
+      let stepRan = false;
+
+      db.run_schema_migrations('Blackcoin', function(err, result) {
+        expect(err).toBeInstanceOf(Error);
+        expect(err.message).toContain('Stats document not found');
+        expect(result.skipped).toBeFalse();
+        expect(stepRan).toBeFalse();
+        done();
+      }, {
+        Stats: statsModel,
+        steps: [
+          (next) => { stepRan = true; next(null); }
+        ]
+      });
+    });
+
+    it('returns an error when updateOne matches zero Stats documents', function(done) {
+      const sample = createSampleDbDocuments();
+      const statsDoc = Object.assign({}, sample.stats, { schema_version: 0 });
+      const statsModel = {
+        findOne: () => Promise.resolve(statsDoc),
+        updateOne: () => Promise.resolve({ acknowledged: true, matchedCount: 0, modifiedCount: 0 })
+      };
+
+      db.run_schema_migrations('Blackcoin', function(err, result) {
+        expect(err).toBeInstanceOf(Error);
+        expect(err.message).toContain('Stats document not found');
+        expect(result.schema_version).toEqual(0);
+        done();
+      }, {
+        Stats: statsModel,
+        steps: [
+          (next) => next(null)
+        ]
+      });
+    });
+  });
+
+  describe('initialize_data_startup error propagation', function() {
+    it('fails fast and propagates error when check_stats fails', function(done) {
+      const origCheckStats = db.check_stats;
+      const origCreateStats = db.create_stats;
+      let createCalled = false;
+
+      db.check_stats = function(_coin, cb) {
+        cb(false, new Error('stats check failed'));
+      };
+      db.create_stats = function() {
+        createCalled = true;
+      };
+
+      db.initialize_data_startup(function(err) {
+        db.check_stats = origCheckStats;
+        db.create_stats = origCreateStats;
+        expect(err).toBeInstanceOf(Error);
+        expect(err.message).toEqual('stats check failed');
+        expect(createCalled).toBeFalse();
+        done();
       });
     });
   });

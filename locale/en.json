@@ -156,7 +156,7 @@
   "api_getpeerinfo": "Returns data about each connected network node as a json array of objects.",
   "api_getstakinginfo": "Returns an object containing staking-related information.",
   "api_getmempoolinfo": "Returns details on the active state of the transaction memory pool.",
-  "api_getchaintips": "Returns the active chain tip and fully validated side-branch tips (valid-headers, headers-only and invalid tips are filtered out as historical/stale fork data).",
+  "api_getchaintips": "Returns the active chain tip and fully validated valid-fork tips with branchlen > 2 (short 1-2 block forks and valid-headers, headers-only, and invalid tips are filtered out).",
   "api_getblockheader": "Returns information about a block header given its hash. Optional verbose=true/false; false returns the raw header hex.",
   "api_getblockstats": "Returns per-block statistics for a given block hash or height. Optional stats list selects specific fields; amounts are in satoshis.",
   "api_getchaintxstats": "Returns transaction count and rate statistics over a chain window. Optional nblocks and blockhash parameters.",

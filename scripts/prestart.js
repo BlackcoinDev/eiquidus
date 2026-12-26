@@ -106,7 +106,12 @@ check_arguments_passed(function(pidName, node_env, reload) {
   // connect to the mongo database
   db.connect(null, function() {
     // initialize the database
-    db.initialize_data_startup(function() {
+    db.initialize_data_startup(function(initErr) {
+      if (initErr) {
+        console.error('Aborting startup due to database initialization error:', initErr);
+        process.exit(1);
+      }
+
       // check if the webserver should be started from here based on the pidName
       switch (pidName) {
         case 'pm2':

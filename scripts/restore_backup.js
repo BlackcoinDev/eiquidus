@@ -19,12 +19,12 @@ function exit(mongoose, exitCode) {
     // check if this is a clean exit
     if (exitCode == 0) {
       // initialize the database
-      db.initialize_data_startup(function() {
+      db.initialize_data_startup(function(initErr) {
         // disconnect mongo connection
         mongoose.disconnect();
 
         // finish exit cleanup
-        finishExit(db, exitCode);
+        finishExit(db, initErr ? 1 : exitCode);
       });
     } else {
       // disconnect mongo connection

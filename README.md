@@ -130,8 +130,8 @@ Table of Contents
       - **getpeerinfo:** Returns data about each connected network node (local `addrbind`/`addrlocal` fields are omitted)
       - **getstakinginfo:** Returns staking-related network information (wallet-specific staking fields are omitted)
       - **getmempoolinfo:** Returns details about the transaction memory pool (load status is omitted)
-      - **getchaintips:** Returns known chain tips (active and fully validated `valid-fork` tips only)
-        - `valid-headers`, `headers-only`, and `invalid` tips from the daemon are filtered out because they are mostly historical/stale forks (thousands on mainnet) and are not useful in a public explorer API; the response stays focused on the active chain and fully validated competing branches.
+      - **getchaintips:** Returns known chain tips (active tip and fully validated `valid-fork` tips with `branchlen > 2` only)
+        - `valid-fork` tips with `branchlen <= 2` as well as `valid-headers`, `headers-only`, and `invalid` tips from the daemon are filtered out because they are routine short/historical stale forks and are not useful in a public explorer API; the response stays focused on the active chain and deeper fully validated competing branches.
       - **getblockheader:** Returns information about a block header (`hash`, optional `verbose=true/false`; `false` returns raw header hex)
       - **getblockstats:** Returns per-block statistics (`hash_or_height`, optional `stats` list; amounts in satoshis)
       - **getchaintxstats:** Returns transaction count/rate statistics (`nblocks`, optional `blockhash`)
@@ -213,7 +213,7 @@ Table of Contents
   - **getpeerinfo:** Returns data about each connected network node as a json array of objects (local `addrbind`/`addrlocal` fields are omitted)
   - **getstakinginfo:** Returns staking-related network information (requires a loaded wallet; wallet-specific fields omitted)
   - **getmempoolinfo:** Returns details on the active state of the transaction memory pool (load status omitted)
-  - **getchaintips:** Returns known chain tips (active and fully validated `valid-fork` tips only; `valid-headers`, `headers-only`, and `invalid` tips are filtered out because they are mostly historical/stale forks and not useful to a public explorer API)
+  - **getchaintips:** Returns known chain tips (active tip and fully validated `valid-fork` tips with `branchlen > 2` only; short `branchlen <= 2` forks along with `valid-headers`, `headers-only`, and `invalid` tips are filtered out)
   - **getblockheader:** Returns information about a block header given its hash
   - **getblockstats:** Returns per-block statistics for a given block hash or height
   - **getchaintxstats:** Returns transaction count and rate statistics over a chain window
