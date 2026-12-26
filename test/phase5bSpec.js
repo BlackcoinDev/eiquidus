@@ -64,4 +64,23 @@ describe('Phase 5B: Frontend Polling & Asset Optimization', function() {
     expect(appSrc).not.toContain('get_connection_and_block_counts(!isInternal');
     expect(appSrc).toContain('get_connection_and_block_counts(true, function(connections, blockcount)');
   });
+
+  it('all static versioned CDN assets in layout.pug and common.pug include SRI integrity and crossorigin="anonymous"', function() {
+    const files = ['views/layout.pug', 'views/includes/common.pug'];
+    const dynamicCaptchaHosts = ['www.google.com/recaptcha/', 'js.hcaptcha.com/'];
+    let checked = 0;
+    for (const rel of files) {
+      const lines = fs.readFileSync(path.join(ROOT, rel), 'utf8').split(/\r?\n/);
+      for (const line of lines) {
+        if (!/(src|href)=.*https:\/\//.test(line))
+          continue;
+        if (dynamicCaptchaHosts.some((host) => line.includes(host)))
+          continue;
+        expect(line).toMatch(/integrity=['"]sha(?:384|512)-[A-Za-z0-9+/=]+['"]/);
+        expect(line).toMatch(/crossorigin=['"]anonymous['"]/);
+        checked++;
+      }
+    }
+    expect(checked).toBe(14);
+  });
 });
