@@ -451,6 +451,9 @@ function check_block_height_for_fork(block_height, cb) {
     if (data.length > 0) {
       // lookup the "good" block hash using the block height
       lib.get_blockhash(block_height, function(block_hash) {
+        if (!block_hash || block_hash === `${settings.localization.ex_error}: ${settings.localization.check_console}`) {
+          return cb(null, new Error(`RPC getblockhash failed at height ${block_height}`));
+        }
         // check if there is more than 1 block hash
         if (data[0].blockhashes.length == 1) {
           // 1 block found
@@ -859,9 +862,12 @@ function block_sync(reindex, stats) {
   // check if the sync msg should be shown
   check_show_sync_message(count - last);
 
-  blkSync.update_tx_db(settings.coin.name, last, count, stats.txes, settings.sync.update_timeout, 0, function() {
-    // check if the script stopped prematurely
-    if (stopSync) {
+  blkSync.update_tx_db(settings.coin.name, last, count, stats.txes, settings.sync.update_timeout, 0, function(_txes, syncErr) {
+    // check if the script stopped prematurely or hit a fatal sync error
+    if (syncErr) {
+      console.error(`${(reindex ? 'Reindex' : 'Block sync')} failed:`, syncErr.message || syncErr);
+      exit(1);
+    } else if (stopSync) {
       console.log(`${(reindex ? 'Reindex' : 'Block sync')} was stopped prematurely`);
       exit(1);
     } else {
@@ -1364,7 +1370,7 @@ function recount_addresses(coin, done) {
       }
     }
 
-    return process_address_batches().then(() => {
+    return process_address_batches().then(async () => {
       // check if there were any failed write batches
       if (failed_batches > 0) {
         console.error('WARNING: ' + failed_batches + ' batch(es) of rebuilt address totals could not be saved. Run this tool again to retry.');
@@ -1372,15 +1378,52 @@ function recount_addresses(coin, done) {
         return done(false);
       }
 
+      const zero_val = mongoose.Types.Decimal128.fromString('0');
+      // Stream non-zero non-coinbase addresses and check membership in `totals` Map in O(1)
+      // (avoids large $nin arrays that could exceed MongoDB's 16MB BSON query limit)
+      const phantom_filter = {
+        a_id: { $ne: 'coinbase' },
+        $or: [
+          { received: { $ne: zero_val } },
+          { sent: { $ne: zero_val } },
+          { balance: { $ne: zero_val } }
+        ]
+      };
+      const phantom_cursor = Address.find(phantom_filter, { a_id: 1, received: 1, sent: 1, balance: 1 }).cursor({ batchSize: 1000 });
+      let phantom_count = 0;
+      let phantom_ops = [];
+      let pdoc;
+
+      while ((pdoc = await phantom_cursor.next()) != null) {
+        check_stopped();
+        if (totals.has(pdoc.a_id))
+          continue;
+        phantom_count++;
+        phantom_ops.push({
+          updateOne: {
+            filter: { _id: pdoc._id },
+            update: { $set: { received: zero_val, sent: zero_val, balance: zero_val } }
+          }
+        });
+        if (phantom_ops.length >= 5000) {
+          await Address.bulkWrite(phantom_ops, { ordered: false, writeConcern: { w: 1 } });
+          phantom_ops = [];
+        }
+      }
+      if (phantom_ops.length > 0)
+        await Address.bulkWrite(phantom_ops, { ordered: false, writeConcern: { w: 1 } });
+
       // show the repair report
       console.log('Recount complete');
       console.log(` - addresses rebuilt: ` + processed.toString());
       console.log(` - addresses corrected (drifted totals fixed): ` + changed_count.toString());
+      console.log(` - phantom addresses zeroed (no Tx ledger footprint): ` + phantom_count.toString());
       console.log(` - newly registered address docs: ` + added_count.toString());
       console.log(` - duplicate address docs removed: ` + duplicates_removed.toString());
+      console.log(` - NOTE: AddressTx collection was left untouched (only Address totals were rebuilt from Tx).`);
 
-      // show the largest balance corrections
-      balance_changes.sort((w, x) => Number(x.delta.abs().toString()) - Number(w.delta.abs().toString()));
+      // show the largest balance corrections using exact Decimal comparison (no Number precision loss)
+      balance_changes.sort((w, x) => x.delta.abs().comparedTo(w.delta.abs()));
 
       console.log(' - largest balance corrections (before -> after):');
 
@@ -1564,9 +1607,12 @@ if (lib.is_locked([database]) == false) {
                 if (stats !== false) {
                   console.log(`${settings.localization.checking_blocks}.. ${settings.localization.please_wait}..`);
 
-                  blkSync.update_tx_db(settings.coin.name, block_start, stats.count, stats.txes, settings.sync.check_timeout, 1, function() {
-                    // check if the script stopped prematurely
-                    if (stopSync) {
+                  blkSync.update_tx_db(settings.coin.name, block_start, stats.count, stats.txes, settings.sync.check_timeout, 1, function(_txes, syncErr) {
+                    // check if the script stopped prematurely or hit a fatal sync error
+                    if (syncErr) {
+                      console.error('Block check failed:', syncErr.message || syncErr);
+                      exit(1);
+                    } else if (stopSync) {
                       console.log('Block check was stopped prematurely');
                       exit(1);
                     } else {
@@ -1637,7 +1683,7 @@ if (lib.is_locked([database]) == false) {
                   console.log(`${settings.localization.calculating_tx_count}.. ${settings.localization.please_wait}..`);
 
                   // resetting the transaction counter requires a single lookup on the txes collection to find all txes that have a positive or zero total and 1 or more vout
-                  Tx.find({'total': {$gte: 0}, 'vout': { $gte: { $size: 1 }}}).countDocuments().then((count) => {
+                  Tx.find({ total: { $gte: 0 }, 'vout.0': { $exists: true } }).countDocuments().then((count) => {
                     console.log('Found tx count: ' + count.toString());
 
                     Stats.updateOne({coin: settings.coin.name}, {

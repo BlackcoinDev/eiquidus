@@ -6,7 +6,7 @@ var NetworkHistorySchema = new Schema({
   nethash: { type: Number, default: 0 },
   difficulty_pow: { type: Number, default: 0 },
   difficulty_pos: { type: Number, default: 0 },
-  timestamp: { type: Number, default: 0 }
+  timestamp: { type: Number, default: 0, index: true }
 }, {id: false});
 
 module.exports = mongoose.model('NetworkHistory', NetworkHistorySchema);

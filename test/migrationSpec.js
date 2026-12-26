@@ -233,13 +233,13 @@ describe('database migrations', function() {
       db.run_schema_migrations('Blackcoin', function(err, result) {
         expect(err).toBeNull();
         expect(result.skipped).toBeFalse();
-        expect(result.schema_version).toEqual(2);
+        expect(result.schema_version).toEqual(db.TARGET_SCHEMA_VERSION + 1);
         expect(ran).toEqual(1);
-        expect(statsModel.docs[0].schema_version).toEqual(2);
+        expect(statsModel.docs[0].schema_version).toEqual(db.TARGET_SCHEMA_VERSION + 1);
         done();
       }, {
         Stats: statsModel,
-        targetVersion: 2,
+        targetVersion: db.TARGET_SCHEMA_VERSION + 1,
         steps: [
           (next) => { ran++; next(null); }
         ]

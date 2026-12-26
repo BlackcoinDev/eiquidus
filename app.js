@@ -590,7 +590,12 @@ app.use('/ext/gettx/:txid', function(req, res) {
       } else {
         lib.get_rawtransaction(txid, function(rtx) {
           if (rtx && rtx.txid) {
-            lib.prepare_vin(rtx, function(vin, tx_type_vin) {
+            lib.prepare_vin(rtx, function(vin, tx_type_vin, vinErr) {
+              if (vinErr) {
+                console.error('Failed to resolve transaction inputs for /ext/gettx:', vinErr.message || vinErr);
+                res.status(502).json({ error: 'Transaction inputs unavailable', hash: txid });
+                return;
+              }
               lib.prepare_vout(rtx.vout, rtx.txid, vin, ((typeof rtx.vjoinsplit === 'undefined' || rtx.vjoinsplit == null) ? [] : rtx.vjoinsplit), function(rvout, rvin, tx_type_vout) {
                 const total = lib.calculate_total(rvout);
 

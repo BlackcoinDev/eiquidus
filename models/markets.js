@@ -12,4 +12,6 @@ var MarketsSchema = new Schema({
   history: { type: Array, default: [] },
 });
 
+MarketsSchema.index({ market: 1, coin_symbol: 1, pair_symbol: 1 });
+
 module.exports = mongoose.model('Markets', MarketsSchema);

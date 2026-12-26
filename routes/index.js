@@ -227,7 +227,11 @@ function get_block_data_from_wallet(block, res, orphan) {
   async.eachSeries(block.tx, function(block_tx, loop) {
     lib.get_rawtransaction(block_tx, function(tx) {
       if (tx && tx != `${settings.localization.ex_error}: ${settings.localization.check_console}`) {
-        lib.prepare_vin(tx, function(vin, tx_type_vin) {
+        lib.prepare_vin(tx, function(vin, tx_type_vin, vinErr) {
+          if (vinErr) {
+            console.error('Failed to resolve block tx inputs:', vinErr.message || vinErr);
+            return loop(vinErr);
+          }
           lib.prepare_vout(tx.vout, block_tx, vin, ((!settings.blockchain_specific.zksnarks.enabled || typeof tx.vjoinsplit === 'undefined' || tx.vjoinsplit == null) ? [] : tx.vjoinsplit), function(vout, nvin, tx_type_vout) {
             const total = lib.calculate_total(vout);
 
@@ -248,7 +252,12 @@ function get_block_data_from_wallet(block, res, orphan) {
       } else
         loop();
     });
-  }, function() {
+  }, function(err) {
+    if (err) {
+      res.status(502);
+      route_get_txlist(res, 'Block transaction inputs unavailable: ' + (err.message || block.hash));
+      return;
+    }
     send_block_data(res, block, ntxs, 'Block ' + block.height, orphan);
   });
 }
@@ -316,7 +325,13 @@ function route_get_tx(res, txid) {
       } else {
         lib.get_rawtransaction(txid, function(rtx) {
           if (rtx && rtx.txid) {
-            lib.prepare_vin(rtx, function(vin, tx_type_vin) {
+            lib.prepare_vin(rtx, function(vin, tx_type_vin, vinErr) {
+              if (vinErr) {
+                console.error('Failed to resolve transaction inputs:', vinErr.message || vinErr);
+                res.status(502);
+                route_get_txlist(res, 'Transaction inputs unavailable: ' + (vinErr.message || txid));
+                return;
+              }
               lib.prepare_vout(rtx.vout, rtx.txid, vin, ((!settings.blockchain_specific.zksnarks.enabled || typeof rtx.vjoinsplit === 'undefined' || rtx.vjoinsplit == null) ? [] : rtx.vjoinsplit), function(rvout, rvin, tx_type_vout) {
                 const total = lib.calculate_total(rvout);
 

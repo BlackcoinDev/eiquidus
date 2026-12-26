@@ -9,6 +9,7 @@ const AddressTXSchema = new Schema({
   amount: { type: Schema.Types.Decimal128, default: D0, index: true}
 }, {id: false});
 
-AddressTXSchema.index({a_id: 1, blockindex: -1});
+AddressTXSchema.index({ a_id: 1, blockindex: -1 });
+AddressTXSchema.index({ a_id: 1, txid: 1 });
 
 module.exports = mongoose.model('AddressTx', AddressTXSchema);
