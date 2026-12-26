@@ -56,8 +56,13 @@
       // chain_file: The absolute or relative path to the tls chain file. Typically this file will be generated from certbot (read more: https://certbot.eff.org)
       "chain_file": "/etc/letsencrypt/live/domain-name-here/chain.pem",
       // key_file: The absolute or relative path to the tls private key file. Typically this file will be generated from certbot (read more: https://certbot.eff.org)
-      "key_file": "/etc/letsencrypt/live/domain-name-here/privkey.pem"
+      "key_file": "/etc/letsencrypt/live/domain-name-here/privkey.pem",
+      // allowed_hosts: Required allowlist of hostnames permitted for HTTP->HTTPS redirects when always_redirect is true (e.g., ["explorer.example.com"])
+      "allowed_hosts": []
     },
+    // restart_token: Optional secret token required via the X-Restart-Token header to invoke /system/restartexplorer from loopback
+    //                Leave blank to disable /system/restartexplorer completely
+    "restart_token": "",
     // cors: a collection of settings that pertain to the cors feature
     //       Cross-Origin Resource Sharing (CORS) support (read more: https://www.maxcdn.com/one/visual-glossary/cors/)
     //       Enable this setting to allow another website to access data from the explorer without violating the same-origin policy
@@ -1669,7 +1674,9 @@
       // site_key: Enter the SITE KEY value from your Google reCAPTCHA v3 settings here
       "site_key": "",
       // secret_key: Enter the SECRET KEY value from your Google reCAPTCHA v3 settings here
-      "secret_key": ""
+      "secret_key": "",
+      // expected_hostname: Optional hostname that reCAPTCHA v3 siteverify responses must match (leave empty to skip hostname check)
+      "expected_hostname": ""
     },
     // google_recaptcha2: a collection of settings that pertain to using Google reCAPTCHA v2. Signup to get your site and secret keys here: https://www.google.com/recaptcha/admin
     "google_recaptcha2": {
@@ -1975,10 +1982,8 @@
   // plugins: A collection of settings that pertain to extended functionality from external plugins that support explorer integration
   "plugins": {
     // plugin_secret_code: A secret code that will be received from all plugins to validate the plugin data request before modifying local database data
-    //                     NOTE: This is used as an internal password for your own plugins that can be run on different servers to validate that plugin data being received by the explorer is coming from you and not from a malicious user
-    //                           This code should be a random set of numbers, letters and special characters that cannot be easily guessed that must also match the plugin_secret_code in all plugin external.settings.json files
-    //                     WARNING: Be sure to change the default secret code as it is only a sample and will be the first code that malicious users try to use to manipulate your explorer's data
-    "plugin_secret_code": "SJs2=&r^ScLGLgTaNm7#74=s?48zf*4+vm5S",
+    //                     NOTE: Leave blank to disable POST /plugin-request completely. Must be set to a strong random secret before enabling external plugins
+    "plugin_secret_code": "",
     // allowed_plugins: A collection of settings that pertain to the list of plugins allowed to be used with this explorer instance
     //                  You can add as many plugins as necessary in the following format: [ { "plugin_name": "new_plugin_1", "enabled": "true" }, { "plugin_name": "new_plugin_2", "enabled": "false" } ]
     //                  NOTE: Plugins enabled here must also have the actual plugin downloaded into the explorer's /plugins directory with the same name as the plugin_name specified here or they will be ignored

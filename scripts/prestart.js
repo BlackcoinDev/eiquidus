@@ -94,12 +94,56 @@ function check_arguments_passed(cb) {
     return cb(pidName, node_env, reload);
 }
 
+function quoteWindowsCmdArg(arg) {
+  const str = String(arg);
+  if (/[\r\n\0]/.test(str))
+    throw new Error('Invalid control character in command argument');
+  // Escape cmd.exe double-quote/percent metacharacters for /d /s /c invocation
+  const escaped = str
+    .replace(/"/g, '""')
+    .replace(/%/g, '"^%"');
+  return `"${escaped}"`;
+}
+
+function resolveNodeCliCommand(pkgBinPath, fallbackBin, args, options) {
+  try {
+    const resolvedScript = require.resolve(pkgBinPath);
+    return { cmd: process.execPath, cmdArgs: [resolvedScript, ...args], cmdOptions: options };
+  } catch (resolveErr) {
+    if (process.platform === 'win32') {
+      const path = require('path');
+      const fs = require('fs');
+      const appData = process.env.APPDATA || '';
+      const globalScript = path.join(appData, 'npm', 'node_modules', pkgBinPath);
+      if (appData && fs.existsSync(globalScript))
+        return { cmd: process.execPath, cmdArgs: [globalScript, ...args], cmdOptions: options };
+      // Avoid shell: true string concatenation; invoke cmd.exe with explicit quoting
+      const cmdLine = [fallbackBin + '.cmd', ...args].map(quoteWindowsCmdArg).join(' ');
+      return {
+        cmd: process.env.ComSpec || 'cmd.exe',
+        cmdArgs: ['/d', '/s', '/c', `"${cmdLine}"`],
+        cmdOptions: Object.assign({}, options, { shell: false, windowsVerbatimArguments: true })
+      };
+    }
+    return { cmd: fallbackBin, cmdArgs: args, cmdOptions: options };
+  }
+}
+
+function runNodeCliSync(pkgBinPath, fallbackBin, args, options) {
+  const { execFileSync } = require('child_process');
+  const { cmd, cmdArgs, cmdOptions } = resolveNodeCliCommand(pkgBinPath, fallbackBin, args, options);
+  // Execute outside resolution try/catch so child-process errors propagate instead of re-running via fallback
+  return execFileSync(cmd, cmdArgs, cmdOptions);
+}
+
 // check if arguments were passed into this script
 check_arguments_passed(function(pidName, node_env, reload) {
-  const execSync = require('child_process').execSync;
+  const { execFileSync } = require('child_process');
+  const safeNodeEnv = (node_env === 'production' || node_env === 'development' || node_env === 'test') ? node_env : 'development';
+  const childEnv = Object.assign({}, process.env, { NODE_ENV: safeNodeEnv });
 
   // compile scss to css
-  execSync('node ./scripts/compile_css.js', {stdio : 'inherit'});
+  execFileSync(process.execPath, ['./scripts/compile_css.js'], { stdio: 'inherit', env: childEnv });
 
   const db = require('../lib/database');
 
@@ -118,13 +162,18 @@ check_arguments_passed(function(pidName, node_env, reload) {
           let startOrReloadPm2 = (reload ? 'reload' : 'start');
 
           // get a json list of pm2 processes
-          let result = execSync(`pm2 jlist`);
+          let result = null;
+          try {
+            result = runNodeCliSync('pm2/bin/pm2', 'pm2', ['jlist'], { env: childEnv });
+          } catch (e) {
+            result = null;
+          }
 
           // check if the result is null
           if (result != null) {
             try {
               // convert return result to JSON
-              result = JSON.parse(result);
+              result = JSON.parse(result.toString());
 
               // loop through the results
               for (let i = 0; i < result.length; i++) {
@@ -140,18 +189,13 @@ check_arguments_passed(function(pidName, node_env, reload) {
             }
           }
 
-          // setting the NODE_ENV variable is more easily done from here seeing at the syntax changes slightly depending on operating system
-          execSync(`${(process.platform == 'win32' ? 'set' : 'export')} NODE_ENV=${node_env} && pm2 ${startOrReloadPm2} ./bin/instance -i 0 -n explorer -p "./tmp/pm2.pid" --node-args="--stack-size=10000" --update-env`, {stdio : 'inherit'});
+          runNodeCliSync('pm2/bin/pm2', 'pm2', [startOrReloadPm2, './bin/instance', '-i', '0', '-n', 'explorer', '-p', './tmp/pm2.pid', '--node-args=--stack-size=10000', '--update-env'], { stdio: 'inherit', env: childEnv });
           break;
         case 'forever':
           const path = require('path');
           const startOrReloadForever = (reload ? 'restart' : 'start');
 
-          // there is a long-time bug or shortcoming in forever that still exists in the latest version which requires the absolute path to the pid file option
-          // more info: https://github.com/foreversd/forever/issues/421
-          // forever is therefore started from here to be able to more easily resolve the absolute path
-          // also, setting the NODE_ENV variable is more easily done from here as well seeing at the syntax changes slightly depending on operating system
-          execSync(`${(process.platform == 'win32' ? 'set' : 'export')} NODE_ENV=${node_env} && forever ${startOrReloadForever} --append --uid "explorer" --pidFile "${path.resolve('./tmp/forever.pid')}" ./bin/cluster`, {stdio : 'inherit'});    
+          runNodeCliSync('forever/bin/forever', 'forever', [startOrReloadForever, '--append', '--uid', 'explorer', '--pidFile', path.resolve('./tmp/forever.pid'), './bin/cluster'], { stdio: 'inherit', env: childEnv });
           break;
       }
 

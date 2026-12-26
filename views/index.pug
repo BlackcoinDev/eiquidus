@@ -78,35 +78,57 @@ block content
           $("td:eq(4)", row).html(updatedAmount);
 
           if (#{settings.block_page.multi_algorithm.show_algo} == true) {
-            const algo = (data.length > 6 && data[6].indexOf('algo:') == 0 ? data[6].substring('algo:'.length) : '');
-            $("td:eq(5)", row).html(algo);
+            const algo = (data.length > 6 && typeof data[6] === 'string' && data[6].indexOf('algo:') == 0 ? data[6].substring('algo:'.length) : '');
+            $("td:eq(5)", row).text(algo);
             offset += 1;
           }
 
           if (#{settings.index_page.show_extracted_by} == true) {
-            const extracted_by = JSON.parse(data.length > 6 && data[6 + offset].indexOf('extracted_by:') == 0 ? data[6 + offset].substring('extracted_by:'.length) : '');
-            const labels = !{JSON.stringify(settings.labels)};
-            const active = '#{active}';
+            const rawExtracted = (data.length > 6 + offset && typeof data[6 + offset] === 'string' && data[6 + offset].indexOf('extracted_by:') == 0 ? data[6 + offset].substring('extracted_by:'.length) : '[]');
+            let extracted_by = [];
+            try {
+              extracted_by = JSON.parse(rawExtracted);
+            } catch (e) {
+              extracted_by = [];
+            }
+            const labels = !{safeJson(settings.labels)};
+            const active = !{safeJson(active)};
 
-            let extracted_contents = '';
+            const $extractedCell = $("td:eq(" + (5 + offset) + ")", row).empty().addClass("text-center");
 
-            for (i = 0; i < extracted_by.length; i++) {
-              extracted_contents += '<div style="overflow: auto;">';
-              extracted_contents += `<a href='/address/${extracted_by[i].a_id}'>${(extracted_by[i].claimname == '' ? extracted_by[i].a_id : extracted_by[i].claimname)}</a>`;
+            for (let i = 0; i < extracted_by.length; i++) {
+              const item = extracted_by[i];
+              const $wrap = $('<div style="overflow: auto;"></div>');
+              const $addrLink = $('<a></a>')
+                .attr('href', '/address/' + encodeURIComponent(item.a_id || ''))
+                .text(item.claimname ? item.claimname : (item.a_id || ''));
+              $wrap.append($addrLink);
 
-              if (labels[extracted_by[i].a_id] != null && labels[extracted_by[i].a_id].enabled == true) {
-                extracted_contents += `<label class="badge bg-${(labels[extracted_by[i].a_id].type == null || labels[extracted_by[i].a_id].type == '' ? 'default' : labels[extracted_by[i].a_id].type)} float-end d-none d-${active == 'richlist' ? 'md' : (active == 'tx' ? 'lg' : 'sm')}-block" style="margin-left:15px;margin-bottom:0;">${labels[extracted_by[i].a_id].label}`;
+              if (labels[item.a_id] != null && labels[item.a_id].enabled == true) {
+                const badgeType = (labels[item.a_id].type == null || labels[item.a_id].type == '' ? 'default' : labels[item.a_id].type).replace(/[^a-zA-Z0-9_-]/g, '');
+                const $badge = $('<label></label>')
+                  .addClass(`badge bg-${badgeType} float-end d-none d-${active == 'richlist' ? 'md' : (active == 'tx' ? 'lg' : 'sm')}-block`)
+                  .css({ 'margin-left': '15px', 'margin-bottom': '0' })
+                  .text(labels[item.a_id].label || '');
 
-                if (labels[extracted_by[i].a_id].url)
-                  extracted_contents += `<a href="${labels[extracted_by[i].a_id].url}" target="_blank" alt="Visit site" title="Visit site" data-bs-toggle="tooltip" data-bs-placement="top"><span class="fa-solid fa-circle-question" style="margin-left:5px;" /></a>`;
+                if (labels[item.a_id].url) {
+                  const $siteLink = $('<a></a>')
+                    .attr('href', labels[item.a_id].url)
+                    .attr('target', '_blank')
+                    .attr('rel', 'noopener noreferrer')
+                    .attr('title', 'Visit site')
+                    .attr('data-bs-toggle', 'tooltip')
+                    .attr('data-bs-placement', 'top')
+                    .append('<span class="fa-solid fa-circle-question" style="margin-left:5px;"></span>');
+                  $badge.append($siteLink);
+                }
 
-                extracted_contents += `</label>`;
+                $wrap.append($badge);
               }
 
-              extracted_contents += '</div>';
+              $extractedCell.append($wrap);
             }
 
-            $("td:eq(" + (5 + offset) + ")", row).html(extracted_contents).addClass("text-center");
             offset += 1;
           }
 

@@ -285,7 +285,7 @@ html(lang='en')
           'footer-only': 'true'
         };
 
-        $.ajax({url: '/ext/getsummary', headers: summary_headers, cache: false, success: function(json) {
+        $.ajax({url: '/ext/getsummary/internal', headers: summary_headers, cache: false, success: function(json) {
           $("#lblConnections").text(json.connections + ' connections');
           $("#lblBlockcount").text(json.blockcount + ' blocks');
         }});
@@ -422,12 +422,32 @@ html(lang='en')
             }
           }
         }
+        function renderSplitDecimal(selector, value) {
+          const $el = $(selector);
+          if (value == null || value === '' || value === '-') {
+            $el.text('-');
+            return;
+          }
+          const str = String(value);
+          const dotIdx = str.indexOf('.');
+          if (dotIdx === -1) {
+            $el.text(str);
+            return;
+          }
+          const intPart = str.slice(0, dotIdx);
+          const fracPart = str.slice(dotIdx + 1);
+          $el.empty()
+            .append(document.createTextNode(intPart + '.'))
+            .append($('<span>', { class: 'decimal', text: fracPart }));
+        }
         function update_stats() {
           const summary_headers = {
             Accept: 'application/json, text/javascript, */*; q=0.01'
           };
 
-          $.ajax({url: '/ext/getsummary', headers: summary_headers, cache: false, success: function(json) {
+          $.ajax({url: '/ext/getsummary/internal', headers: summary_headers, cache: false, success: function(json) {
+            if (!json || typeof json !== 'object')
+              return;
             if (json.masternodeCountOnline == null)
               json.masternodeCountOnline = '-';
             if (json.masternodeCountOffline == null)
@@ -442,45 +462,26 @@ html(lang='en')
             $("#spnMasternodeCountOffline").prop("alt", mnOfflineText).prop("title", mnOfflineText).attr("data-bs-original-title", mnOfflineText);
             showTopPanelData('masternodepanel', 'masternodePanelLoading');
 
-            let splitValue, splitParts;
-
-            $("#supply").text(json.supply);
+            $("#supply").text(json.supply != null ? json.supply : '-');
             showTopPanelData('supplypanel', 'supplyPanelLoading');
 
-            splitParts = json.marketcap.split('.');
-            $("#marketCap").html(splitParts[0] + '.<span class="decimal">' + splitParts[1] + '</span>');
+            renderSplitDecimal("#marketCap", json.marketcap);
             showTopPanelData('marketCapPanel', 'marketCapPanelLoading');
 
-            splitParts = json.usdMarketcap.split('.');
-            $("#usdMarketCap").html(splitParts[0] + '.<span class="decimal">' + splitParts[1] + '</span>');
+            renderSplitDecimal("#usdMarketCap", json.usdMarketcap);
             showTopPanelData('usdMarketCapPanel', 'usdMarketCapPanelLoading');
 
-            splitParts = json.difficulty.split('.');
-            $("#difficulty").html(splitParts[0] + '.<span class="decimal">' + splitParts[1] + '</span>');
-
-            if (json.difficultyHybrid == null || json.difficultyHybrid == '')
-              $("#difficultyHybrid").html('-');
-            else {
-              splitParts = json.difficultyHybrid.split('.');
-              $("#difficultyHybrid").html(splitParts[0] + '.<span class="decimal">' + splitParts[1] + '</span>');
-            }
-
+            renderSplitDecimal("#difficulty", json.difficulty);
+            renderSplitDecimal("#difficultyHybrid", json.difficultyHybrid);
             showTopPanelData('difficultypanel', 'difficultyPanelLoading');
 
-            if (json.hashrate == null || json.hashrate == '' || json.hashrate == '-')
-              $("#hashrate").html('-');
-            else {
-              splitParts = json.hashrate.split('.');
-              $("#hashrate").html(splitParts[0] + '.<span class="decimal">' + splitParts[1] + '</span>');
-            }
+            renderSplitDecimal("#hashrate", json.hashrate);
             showTopPanelData('hashratepanel', 'hashratePanelLoading');
 
-            splitParts = json.lastPrice.split('.');
-            $("#lastPrice").html(splitParts[0] + '.<span class="decimal">' + splitParts[1] + '</span>');
+            renderSplitDecimal("#lastPrice", json.lastPrice);
             showTopPanelData('pricepanel', 'pricePanelLoading');
 
-            splitParts = json.lastUSDPrice.split('.');
-            $("#lastUSDPrice").html(splitParts[0] + '.<span class="decimal">' + splitParts[1] + '</span>');
+            renderSplitDecimal("#lastUSDPrice", json.lastUSDPrice);
             showTopPanelData('usdpricepanel', 'usdPricePanelLoading');
           }});
         }

@@ -104,13 +104,26 @@ block content
               else
                 json[i]['activetime'] = '<em>N/A</em>';
 
-              json[i]['addr'] = "<a href='/address/" + json[i]['addr'] + "'>" + json[i]['addr'] + ('#{settings.claim_address_page.enabled}' == 'true' && json[i]['claim_name'] != null && json[i]['claim_name'] != '' ? ' <span class="small fw-normal">(' + json[i]['claim_name'] + ')</span>' : '') + "</a>";
+              const escapeHtml = function(val) {
+                return String(val == null ? '' : val)
+                  .replace(/&/g, '&amp;')
+                  .replace(/</g, '&lt;')
+                  .replace(/>/g, '&gt;')
+                  .replace(/"/g, '&quot;')
+                  .replace(/'/g, '&#39;');
+              };
+
+              const safeAddr = escapeHtml(addr);
+              const safeClaim = escapeHtml(json[i]['claim_name']);
+              const claimEnabled = !{safeJson(settings.claim_address_page.enabled == true)};
+
+              json[i]['addr'] = "<a href='/address/" + encodeURIComponent(addr || '') + "'>" + safeAddr + (claimEnabled && json[i]['claim_name'] != null && json[i]['claim_name'] != '' ? ' <span class="small fw-normal">(' + safeClaim + ')</span>' : '') + "</a>";
 
               if (labels[addr] != null && labels[addr].enabled == true) {
-                if (labels[addr].type)
-                  json[i]['addr'] = '<div><label class="badge bg-' + labels[addr].type + '" style="margin-bottom:10px;">' + labels[addr].label + (labels[addr].url ? '<a href="' + labels[addr].url + '" target="_blank", alt="Visit site", title="Visit site" data-bs-toggle="tooltip" data-bs-placement="top"><span class="fa-solid fa-circle-question" style="margin-left:5px"></span></a>' : '') + '</label></div>' + json[i]['addr'];
-                else
-                  json[i]['addr'] = '<div><label class="badge bg-default" style="margin-bottom:10px;">' + labels[addr].label + (labels[addr].url ? '<a href="' + labels[addr].url + '" target="_blank", alt="Visit site", title="Visit site" data-bs-toggle="tooltip" data-bs-placement="top"><span class="fa-solid fa-circle-question" style="margin-left:5px"></span></a>' : '') + '</label></div>' + json[i]['addr'];
+                const badgeType = (labels[addr].type ? String(labels[addr].type) : 'default').replace(/[^a-zA-Z0-9_-]/g, '');
+                const safeLabel = escapeHtml(labels[addr].label);
+                const safeUrl = labels[addr].url ? escapeHtml(labels[addr].url) : '';
+                json[i]['addr'] = '<div><label class="badge bg-' + badgeType + '" style="margin-bottom:10px;">' + safeLabel + (safeUrl ? '<a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" title="Visit site" data-bs-toggle="tooltip" data-bs-placement="top"><span class="fa-solid fa-circle-question" style="margin-left:5px"></span></a>' : '') + '</label></div>' + json[i]['addr'];
               }
             }
 

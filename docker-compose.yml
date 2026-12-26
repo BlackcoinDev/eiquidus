@@ -4,13 +4,12 @@ services:
     container_name: eiquidus-mongodb
     restart: unless-stopped
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - /home/blackcoin/mongodb:/data/db
       - /home/blackcoin/mongodb/configdb:/data/configdb
     environment:
-      MONGO_INITDB_DATABASE: eiquidus-tblk
-      # Use non-deprecated environment variable names
-      MONGODB_INITDB_ROOT_USERNAME: blackcoin
-      MONGODB_INITDB_ROOT_PASSWORD: blackcoinP@ssw0rd
+      MONGO_INITDB_DATABASE: ${MONGO_INITDB_DATABASE:-eiquidus-tblk}
+      MONGODB_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME must be set in .env}
+      MONGODB_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}
     user: "999:999"

@@ -10,6 +10,7 @@ const Peers = require('../models/peers');
 const Richlist = require('../models/richlist');
 const Stats = require('../models/stats');
 const settings = require('../lib/settings');
+const security = require('../lib/security');
 const async = require('async');
 const Decimal = require('decimal.js');
 let mode = 'update';
@@ -1550,7 +1551,10 @@ else
 // check if this sync option is already running/locked
 if (lib.is_locked([database]) == false) {
   // create a new sync lock before checking the rest of the locks to minimize problems with running scripts at the same time
-  lib.create_lock(database);
+  if (!lib.create_lock(database)) {
+    console.log("Sync aborted: unable to acquire lock");
+    exit(2);
+  }
 
   // ensure the lock will be deleted on exit
   lockCreated = true;
@@ -1827,10 +1831,10 @@ if (lib.is_locked([database]) == false) {
                   // this peer does not exist in the local database from last peer sync
                   // process the peer object
                   const newPeers = process_peer_object(peerList, {
-                    address: address,
-                    port: port,
+                    address: security.sanitizePeerString(address, 64),
+                    port: security.sanitizePeerString(port, 10),
                     protocol: body[i].version,
-                    version: body[i].subver.replace('/', '').replace('/', ''),
+                    version: security.sanitizePeerString(body[i].subver, 128),
                     ipv6: (address && address.length > 15)
                   });
 

@@ -8,7 +8,9 @@ block content
       if selected_captcha_object == null && captcha != null && captcha.enabled == true
         - selected_captcha_object = captcha
         - selected_captcha_name = name
+  script#claimPageConfig(type='application/json') !{safeJson({ hash: (hash == null || hash === 'null' ? '' : String(hash)), claim_name: (claim_name == null ? '' : String(claim_name)), selected_captcha_name: selected_captcha_name, captcha_type: (settings.captcha.google_recaptcha2 && settings.captcha.google_recaptcha2.captcha_type ? settings.captcha.google_recaptcha2.captcha_type : ''), site_key: (selected_captcha_name != '' && settings.captcha[selected_captcha_name] && settings.captcha[selected_captcha_name].site_key != null ? settings.captcha[selected_captcha_name].site_key : ''), animate_header: (settings.shared_pages.page_header.page_title_image.enable_animation == true && settings.claim_address_page.page_header.show_img == true) })}
   script.
+    const claimConfig = JSON.parse(document.getElementById('claimPageConfig').textContent);
     $(document).ready(function () {
         $('#claimInstructions').on('show.bs.collapse', function () {
           $('#showClaimInstructions').html('<i class="fa-solid fa-angle-down" style="margin-right:5px;"></i><span>Hide claim instructions</span>');
@@ -22,11 +24,10 @@ block content
         $('#claimForm').on('submit', function (e) {
           e.preventDefault();
           var address = $('input#address').val();
-          var message = $('input#message').val();
           var signature = $('input#signature').val();
           var recaptcha2 = ($('#g-recaptcha-response').length > 0 ? $('#g-recaptcha-response').val() : '');
           var hcaptcha = ($('textarea[name^="h-captcha-response"]').length > 0 ? $('textarea[name^="h-captcha-response"]').val() : '');
-          
+
           if (address == null || address.trim().length == 0) {
             showClaimAlert('warning', 'Please enter the wallet address you wish to claim', false);
             $('input#address').focus();
@@ -35,8 +36,8 @@ block content
             $('input#signature').focus();
           } else if (
             (
-              '#{selected_captcha_name}' == 'google_recaptcha2' &&
-              '#{settings.captcha.google_recaptcha2.captcha_type}' == 'checkbox' &&
+              claimConfig.selected_captcha_name == 'google_recaptcha2' &&
+              claimConfig.captcha_type == 'checkbox' &&
               $('#g-recaptcha-response').length > 0 &&
               recaptcha2 == ''
             ) ||
@@ -49,11 +50,11 @@ block content
           } else {
             $('button.btn-success').attr('disabled', true);
 
-            if ('#{selected_captcha_name}' == 'google_recaptcha2' && '#{settings.captcha.google_recaptcha2.captcha_type}' == 'invisible') {
+            if (claimConfig.selected_captcha_name == 'google_recaptcha2' && claimConfig.captcha_type == 'invisible') {
               grecaptcha.execute();
-            } else if ('#{selected_captcha_name}' == 'google_recaptcha3') {
+            } else if (claimConfig.selected_captcha_name == 'google_recaptcha3') {
               grecaptcha.ready(function() {
-                grecaptcha.execute('#{(selected_captcha_name != '' && settings.captcha[selected_captcha_name].site_key != null ? settings.captcha[selected_captcha_name].site_key : '')}', {action: 'submit'}).then(function(token) {
+                grecaptcha.execute(claimConfig.site_key, {action: 'submit'}).then(function(token) {
                   submitForm(token);
                 });
               });
@@ -66,43 +67,68 @@ block content
             }
           }
         });
-        if ('!{hash}' != 'null' && '!{hash}' != '') {
+        if (claimConfig.hash !== '') {
           $('<div id="claimAlert"></div>').insertBefore('#claimForm');
-          $('#claimAlert').html(generateAlertHTML('info', true, ('!{claim_name}' == '' ? 'Unc' : 'C') + 'laimed address', '<strong>!{hash}</strong> is currently ' + ('!{claim_name}' == '' ? 'un' : '') + 'claimed' + ('!{claim_name}' == '' ? '' : ' as <strong>' + displayAsText('!{claim_name}') + '.</strong>')));
+          const $msg = $('<span></span>');
+          $msg.append($('<strong></strong>').text(claimConfig.hash));
+          if (claimConfig.claim_name === '') {
+            $msg.append(document.createTextNode(' is currently unclaimed'));
+          } else {
+            $msg.append(document.createTextNode(' is currently claimed as '));
+            $msg.append($('<strong></strong>').text(claimConfig.claim_name + '.'));
+          }
+          $('#claimAlert').empty().append(generateAlertElement('info', true, (claimConfig.claim_name === '' ? 'Unc' : 'C') + 'laimed address', $msg));
         }
-        if (#{settings.shared_pages.page_header.page_title_image.enable_animation} == true && #{settings.claim_address_page.page_header.show_img} == true)
+        if (claimConfig.animate_header)
           startRotateElement('img#header-img');
       });
-      function displayAsText(str) {
-        return str.replace(/</g, '&#60;').replace(/>/g, '&#62;');
-      }
       function showClaimAlert(claimClass, warnMsg, removedClaim) {
         if ($('#claimAlert').length == 0)
           $('<div id="claimAlert"></div>').insertBefore('#claimForm');
-        $('#claimAlert').html(generateAlertHTML(claimClass, true, (claimClass == 'success' ? (removedClaim ? 'Address claim removed successfully' : 'Address claimed successfully') : (claimClass == 'danger' ? 'Failed to claim address' : 'Required field missing')), (claimClass == 'success' ? '<strong>' + $('input#address').val() + '</strong> will now be referred to as <strong>' + (removedClaim ? $('input#address').val() : displayAsText($('#message').val())) + '</strong> throughout the website' : warnMsg) + '.'));
+        const headerText = (claimClass == 'success' ? (removedClaim ? 'Address claim removed successfully' : 'Address claimed successfully') : (claimClass == 'danger' ? 'Failed to claim address' : 'Required field missing'));
+        const $msg = $('<span></span>');
+        if (claimClass == 'success') {
+          const addrVal = $('input#address').val() || '';
+          const msgVal = $('#message').val() || '';
+          $msg.append($('<strong></strong>').text(addrVal));
+          $msg.append(document.createTextNode(' will now be referred to as '));
+          $msg.append($('<strong></strong>').text(removedClaim ? addrVal : msgVal));
+          $msg.append(document.createTextNode(' throughout the website.'));
+        } else {
+          $msg.text((warnMsg || 'An error occurred') + '.');
+        }
+        $('#claimAlert').empty().append(generateAlertElement(claimClass, true, headerText, $msg));
         fixFooterHeightAndPosition();
       }
-      function generateAlertHTML(alertClass, allowDismiss, headerText, msgText) {
-        return '<div class="alert alert-' + alertClass + (allowDismiss ? ' alert-dismissible fade show' : '') + '" role="alert">' +
-          (allowDismiss ? '<button type="button" class="btn-close" data-bs-dismiss="alert"></button>' : '') + 
-          '<div' + (msgText == null || msgText == '' ? '' : ' class="cardSpacer"') + '>' +
-          '<span class="fa-solid ' + (alertClass == 'success' ? 'fa-circle-check' : (alertClass == 'danger' ? 'fa-circle-exclamation' : (alertClass == 'info' ? 'fa-circle-info' : 'fa-triangle-exclamation'))) + '" style="margin-right:5px"></span>' +
-          '<strong>' + headerText + '</strong>' +
-          '</div>' +
-          (msgText == null || msgText == '' ? '' : '<span>' + msgText + '</span>') +
-          '</div>';
+      function generateAlertElement(alertClass, allowDismiss, headerText, $msgContent) {
+        const iconClass = (alertClass == 'success' ? 'fa-circle-check' : (alertClass == 'danger' ? 'fa-circle-exclamation' : (alertClass == 'info' ? 'fa-circle-info' : 'fa-triangle-exclamation')));
+        const $alert = $('<div></div>')
+          .addClass('alert alert-' + alertClass + (allowDismiss ? ' alert-dismissible fade show' : ''))
+          .attr('role', 'alert');
+        if (allowDismiss)
+          $alert.append($('<button type="button" class="btn-close" data-bs-dismiss="alert"></button>'));
+        const $header = $('<div></div>');
+        if ($msgContent != null)
+          $header.addClass('cardSpacer');
+        $header.append($('<span></span>').addClass('fa-solid ' + iconClass).css('margin-right', '5px'));
+        $header.append($('<strong></strong>').text(headerText));
+        $alert.append($header);
+        if ($msgContent != null)
+          $alert.append($msgContent);
+        return $alert;
       }
       function submitForm(captchaData) {
         const url = '/claim';
+        const submittedMessage = $('input#message').val() || '';
 
         let postData = {
           'address': $('input#address').val(),
-          'message': $('input#message').val(),
+          'message': submittedMessage,
           'signature': $('input#signature').val()
         };
 
-        if ('#{selected_captcha_name}' != '' && captchaData != '')
-          postData['#{selected_captcha_name}'] = captchaData;
+        if (claimConfig.selected_captcha_name != '' && captchaData != '')
+          postData[claimConfig.selected_captcha_name] = captchaData;
 
         $.ajax({
           type: 'post',
@@ -110,31 +136,27 @@ block content
           data: postData
         })
         .done(function(data) {
-          showClaimAlert((data.status == 'success' ? 'success' : 'danger'), data.message, (data.status == 'success' && message == ''));
-
+          showClaimAlert((data.status == 'success' ? 'success' : 'danger'), data.message, (data.status == 'success' && submittedMessage == ''));
+        })
+        .fail(function(xhr) {
+          const errMsg = (xhr && xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Request failed';
+          showClaimAlert('danger', errMsg, false);
+        })
+        .always(function() {
           if (
-            '#{selected_captcha_name}' == 'google_recaptcha2' &&
-            '#{settings.captcha.google_recaptcha2.captcha_type}' == 'checkbox'
+            claimConfig.selected_captcha_name == 'google_recaptcha2' &&
+            claimConfig.captcha_type == 'checkbox'
           ) {
-            // clear out the captcha to allow the form to be submitted again
             grecaptcha.reset();
-          } else if (
-            '#{selected_captcha_name}' == 'hcaptcha'
-          ) {
-            // clear out the captcha to allow the form to be submitted again
-            hcaptcha.reset()
+          } else if (claimConfig.selected_captcha_name == 'hcaptcha') {
+            hcaptcha.reset();
           }
-
           $('button.btn-success').attr('disabled', false);
         });
       }
       function onSubmit(token) {
         submitForm(token);
-
-        // ensure the onSubmit event can fire again without needing to reload the page in the event that the server returns an error and the form must be submitted again
         grecaptcha.reset();
-
-        $('button.btn-success').attr('disabled', false);
       }
   .col-xs-12.col-md-12
     if settings.claim_address_page.page_header.show_img == true || settings.claim_address_page.page_header.show_title == true || settings.claim_address_page.page_header.show_description == true

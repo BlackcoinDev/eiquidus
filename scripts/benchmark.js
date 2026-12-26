@@ -229,7 +229,8 @@ check_create_user(function() {
       });
     });
   }).catch((err) => {
-    console.log('Error: Unable to connect to database: %s', dbString);
-    exit(999);
+    const safeUri = `mongodb://<redacted>@${settings.benchmark.address}:${settings.benchmark.port}/${settings.benchmark.database}`;
+    console.log('Error: Unable to connect to database: %s (%s)', safeUri, err && err.message ? err.message : err);
+    exit(1);
   });
 });

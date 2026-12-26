@@ -146,7 +146,10 @@ function preserve_claimaddress_prompt(cb) {
 // check if the "delete database" process is already running
 if (lib.is_locked([deleteLockName]) == false) {
   // create a new delete lock before checking the rest of the locks to minimize problems with running scripts at the same time
-  lib.create_lock(deleteLockName);
+  if (!lib.create_lock(deleteLockName)) {
+    console.log("Delete aborted: unable to acquire lock");
+    exit(null, 2);
+  }
   // ensure the lock will be deleted on exit
   lockCreated = true;
 

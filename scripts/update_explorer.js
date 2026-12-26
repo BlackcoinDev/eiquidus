@@ -176,15 +176,19 @@ if (reloadWebserver == true) {
       });
     } else {
       const request = require('postman-request');
+      const restartHeaders = {};
+      if (settings.webserver && settings.webserver.restart_token)
+        restartHeaders['X-Restart-Token'] = settings.webserver.restart_token;
 
       // try executing the restart explorer api
-      request({uri: `http://localhost:${settings.webserver.port}/system/restartexplorer`, timeout: 1000}, function (error, response, summary) {
-        // check if there was an error
+      request({uri: `http://127.0.0.1:${settings.webserver.port}/system/restartexplorer`, headers: restartHeaders, timeout: 1000}, function (error, response, summary) {
         if (error != null) {
-          console.log('Webserver is not runnning\n');
-
-          // finish the script
+          console.log('Webserver is not running\n');
           exit();
+        } else if (!response || response.statusCode !== 200) {
+          const code = response ? response.statusCode : 'unknown';
+          console.error(`Failed to restart explorer (HTTP ${code}). Ensure webserver.restart_token is configured in settings.json and the explorer is running in cluster mode.`);
+          process.exit(1);
         } else {
           // compile css and initialize database
           init_database(function() {

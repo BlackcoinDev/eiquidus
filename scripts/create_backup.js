@@ -101,7 +101,10 @@ if (!fs.existsSync(path.join(backupPath, `${backupFilename}${archiveSuffix}`))) 
   // check if the "create backup" process is already running
   if (lib.is_locked([backupLockName]) == false) {
     // create a new backup lock before checking the rest of the locks to minimize problems with running scripts at the same time
-    lib.create_lock(backupLockName);
+    if (!lib.create_lock(backupLockName)) {
+      console.log("Backup aborted: unable to acquire lock");
+      exit(2);
+    }
 
     // ensure the lock will be deleted on exit
     lockCreated = true;
@@ -115,10 +118,67 @@ if (!fs.existsSync(path.join(backupPath, `${backupFilename}${archiveSuffix}`))) 
           // all tests passed. OK to run backup
           console.log(`${settings.localization.script_launched }: ${process.pid}`);
 
-          const { exec } = require('child_process');
+          const { execFile } = require('child_process');
 
-          // execute backup
-          const backupProcess = exec(`mongodump --host="${settings.dbsettings.address}" --port="${settings.dbsettings.port}" --username="${settings.dbsettings.user}" --password="${settings.dbsettings.password}" --db="${settings.dbsettings.database}" --archive="${path.join(backupPath, backupFilename + archiveSuffix)}" --gzip${singleCollection == null || singleCollection == '' ? '' : ` --collection ${singleCollection}`}`);
+          const dumpArgs = [
+            `--host=${settings.dbsettings.address}`,
+            `--port=${settings.dbsettings.port}`,
+            `--username=${settings.dbsettings.user}`,
+            `--db=${settings.dbsettings.database}`,
+            `--archive=${path.join(backupPath, backupFilename + archiveSuffix)}`,
+            '--gzip'
+          ];
+
+          if (singleCollection != null && singleCollection !== '')
+            dumpArgs.push('--collection', singleCollection);
+
+          let mongoToolsConfig = null;
+          let completed = false;
+          let backupProcess = null;
+
+          function onInterrupt() {
+            if (backupProcess && !backupProcess.killed) {
+              try {
+                backupProcess.kill('SIGTERM');
+              } catch {
+                // ignore kill race
+              }
+            }
+            finishBackup(130);
+          }
+
+          function finishBackup(exitCode) {
+            if (completed)
+              return;
+            completed = true;
+            process.removeListener('SIGINT', onInterrupt);
+            process.removeListener('SIGTERM', onInterrupt);
+            lib.remove_mongo_tools_config(mongoToolsConfig);
+            mongoToolsConfig = null;
+            exit(exitCode);
+          }
+
+          process.once('SIGINT', onInterrupt);
+          process.once('SIGTERM', onInterrupt);
+
+          try {
+            mongoToolsConfig = lib.create_mongo_tools_config(settings.dbsettings.password);
+            if (mongoToolsConfig)
+              dumpArgs.push(`--config=${mongoToolsConfig.configFile}`);
+          } catch (cfgErr) {
+            console.error('Failed to prepare mongodump credentials config:', cfgErr);
+            finishBackup(1);
+            return;
+          }
+
+          // execute backup without shell interpolation or password in argv
+          try {
+            backupProcess = execFile('mongodump', dumpArgs);
+          } catch (spawnErr) {
+            console.error('Failed to launch mongodump:', spawnErr);
+            finishBackup(1);
+            return;
+          }
 
           backupProcess.stdout.on('data', (data) => {
             console.log(data);
@@ -129,19 +189,20 @@ if (!fs.existsSync(path.join(backupPath, `${backupFilename}${archiveSuffix}`))) 
           });
 
           backupProcess.on('error', (error) => {
-            console.log(error);
+            console.error('Failed to launch mongodump:', error);
+            finishBackup(1);
           });
 
           backupProcess.on('exit', (code, signal) => {
             if (code) {
               console.log(`Process exit with code: ${code}`);
-              exit(code);
+              finishBackup(code);
             } else if (signal) {
               console.log(`Process killed with signal: ${signal}`);
-              exit(1);
+              finishBackup(1);
             } else {
               console.log(`Backup saved successfully to ${path.join(backupPath, backupFilename + archiveSuffix)}`);
-              exit(0);
+              finishBackup(0);
             }
           });
         } else {

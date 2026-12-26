@@ -49,7 +49,7 @@ block content
             lengthChange: true,
             processing: true,
             iDisplayLength: setting_con_txPerPage,
-            lengthMenu: generateLengthMenu(setting_con_txPerPage, !{JSON.stringify(settings.network_page.connections_table.page_length_options)}),
+            lengthMenu: generateLengthMenu(setting_con_txPerPage, !{safeJson(settings.network_page.connections_table.page_length_options)}),
             scrollX: true,
             language: {
               paginate: {
@@ -59,19 +59,21 @@ block content
             },
             data: peers.connection_peers,
             rowCallback: function (row, data, index) {
-              const flagBlock = (data['country_code'].length > 1 ? '<span class="margin-left-5 fi fi-'+data['country_code'].toLowerCase()+'"></span>' : '');
+              const cc = (data['country_code'] || '').toString().toLowerCase();
               let colIndex = 1;
 
-              $("td:eq(0)", row).html(data['address']).addClass('breakWord');
+              $("td:eq(0)", row).text(data['address'] || '').addClass('breakWord');
 
               if (setting_con_port_filter != '' && setting_con_port_filter != '-1') {
-                $("td:eq(1)", row).html(data['port'] || '');
+                $("td:eq(1)", row).text(data['port'] || '');
                 colIndex = 2;
               }
 
-              $(`td:eq(${colIndex})`, row).html(data['protocol']);
-              $(`td:eq(${colIndex + 1})`, row).html(data['version']);
-              $(`td:eq(${colIndex + 2})`, row).html(data['country'] + flagBlock);
+              $(`td:eq(${colIndex})`, row).text(data['protocol'] != null ? String(data['protocol']) : '');
+              $(`td:eq(${colIndex + 1})`, row).text(data['version'] != null ? String(data['version']) : '');
+              const $countryCell = $(`td:eq(${colIndex + 2})`, row).empty().text(data['country'] || '');
+              if (/^[a-z]{2}$/.test(cc))
+                $countryCell.append($('<span></span>').addClass('margin-left-5 fi fi-' + cc));
             },
             fnDrawCallback: function(settings) {
               fixDataTableColumns();
@@ -95,7 +97,7 @@ block content
             lengthChange: true,
             processing: true,
             iDisplayLength: setting_add_txPerPage,
-            lengthMenu: generateLengthMenu(setting_add_txPerPage, !{JSON.stringify(settings.network_page.addnodes_table.page_length_options)}),
+            lengthMenu: generateLengthMenu(setting_add_txPerPage, !{safeJson(settings.network_page.addnodes_table.page_length_options)}),
             scrollX: true,
             language: {
               paginate: {
@@ -106,7 +108,10 @@ block content
             data: peers.addnode_peers,
             rowCallback: function(row, data, index) {
               const nodes = 'addnode=' + (data['address'] != null && data['address'].indexOf(':') > -1 ? '[' + data['address'] + ']' : data['address']) + (data['port'] == null || data['port'] == '' || setting_add_port_filter == '' || setting_add_port_filter == '-1' ? '' : ':' + data['port']);
-              $("td:eq(0)", row).css('white-space', 'nowrap').html(`<button class="btn btn-sm btn-copy" type="button"><i class="fa-regular fa-copy"></i></button>&nbsp;<span>${nodes}</span>`);
+              const $cell = $("td:eq(0)", row).css('white-space', 'nowrap').empty();
+              $cell.append($('<button class="btn btn-sm btn-copy" type="button"><i class="fa-regular fa-copy"></i></button>'));
+              $cell.append(document.createTextNode('\u00A0'));
+              $cell.append($('<span></span>').text(nodes));
             },
             fnDrawCallback: function(settings) {
               fixDataTableColumns();
@@ -135,7 +140,7 @@ block content
             lengthChange: true,
             processing: true,
             iDisplayLength: setting_one_txPerPage,
-            lengthMenu: generateLengthMenu(setting_one_txPerPage, !{JSON.stringify(settings.network_page.onetry_table.page_length_options)}),
+            lengthMenu: generateLengthMenu(setting_one_txPerPage, !{safeJson(settings.network_page.onetry_table.page_length_options)}),
             scrollX: true,
             language: {
               paginate: {
@@ -146,7 +151,10 @@ block content
             data: peers.onetry_peers,
             rowCallback: function(row, data, index) {
               const nodes = 'addnode ' + (data['address'] != null && data['address'].indexOf(':') > -1 ? '[' + data['address'] + ']' : data['address']) + (data['port'] == null || data['port'] == '' || setting_one_port_filter == '' || setting_one_port_filter == '-1' ? '' : ':' + data['port']) + ' onetry';
-              $("td:eq(0)", row).css('white-space', 'nowrap').html(`<button class="btn btn-sm btn-copy" type="button"><i class="fa-regular fa-copy"></i></button>&nbsp;<span>${nodes}</span>`);
+              const $cell = $("td:eq(0)", row).css('white-space', 'nowrap').empty();
+              $cell.append($('<button class="btn btn-sm btn-copy" type="button"><i class="fa-regular fa-copy"></i></button>'));
+              $cell.append(document.createTextNode('\u00A0'));
+              $cell.append($('<span></span>').text(nodes));
             },
             fnDrawCallback: function(settings) {
               fixDataTableColumns();

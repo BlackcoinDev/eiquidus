@@ -124,12 +124,72 @@ function delete_database(mongoose, cb) {
 }
 
 function restore_backup(mongoose, backupPath, extractedPath, gZip) {
-  const { exec } = require('child_process');
+  const { execFile } = require('child_process');
 
   console.log(`${settings.localization.restoring_backup}.. ${settings.localization.please_wait}..`);
 
-  // restore mongo database from backup
-  const restoreProcess = exec(`mongorestore --host="${settings.dbsettings.address}" --port="${settings.dbsettings.port}" --username="${settings.dbsettings.user}" --password="${settings.dbsettings.password}" --authenticationDatabase="${settings.dbsettings.database}" ${(gZip ? `--gzip --archive="${backupPath}"` : `"${extractedPath}"`)}${singleCollection == null || singleCollection == '' ? '' : ` --drop --db explorerdb --collection ${singleCollection}`}`);
+  const restoreArgs = [
+    `--host=${settings.dbsettings.address}`,
+    `--port=${settings.dbsettings.port}`,
+    `--username=${settings.dbsettings.user}`,
+    `--authenticationDatabase=${settings.dbsettings.database}`
+  ];
+
+  if (gZip)
+    restoreArgs.push('--gzip', `--archive=${backupPath}`);
+  else
+    restoreArgs.push(extractedPath);
+
+  if (singleCollection != null && singleCollection !== '')
+    restoreArgs.push('--drop', '--db', settings.dbsettings.database, '--collection', singleCollection);
+
+  let mongoToolsConfig = null;
+  let completed = false;
+  let restoreProcess = null;
+
+  function onInterrupt() {
+    if (restoreProcess && !restoreProcess.killed) {
+      try {
+        restoreProcess.kill('SIGTERM');
+      } catch {
+        // ignore kill race
+      }
+    }
+    finishRestore(130);
+  }
+
+  function finishRestore(exitCode) {
+    if (completed)
+      return;
+    completed = true;
+    process.removeListener('SIGINT', onInterrupt);
+    process.removeListener('SIGTERM', onInterrupt);
+    lib.remove_mongo_tools_config(mongoToolsConfig);
+    mongoToolsConfig = null;
+    exit(mongoose, exitCode);
+  }
+
+  process.once('SIGINT', onInterrupt);
+  process.once('SIGTERM', onInterrupt);
+
+  try {
+    mongoToolsConfig = lib.create_mongo_tools_config(settings.dbsettings.password);
+    if (mongoToolsConfig)
+      restoreArgs.push(`--config=${mongoToolsConfig.configFile}`);
+  } catch (cfgErr) {
+    console.error('Failed to prepare mongorestore credentials config:', cfgErr);
+    finishRestore(1);
+    return;
+  }
+
+  // restore mongo database from backup without shell interpolation or password in argv
+  try {
+    restoreProcess = execFile('mongorestore', restoreArgs);
+  } catch (spawnErr) {
+    console.error('Failed to launch mongorestore:', spawnErr);
+    finishRestore(1);
+    return;
+  }
 
   restoreProcess.stdout.on('data', (data) => {
     console.log(data);
@@ -140,16 +200,17 @@ function restore_backup(mongoose, backupPath, extractedPath, gZip) {
   });
 
   restoreProcess.on('error', (error) => {
-    console.log(error);
+    console.error('Failed to launch mongorestore:', error);
+    finishRestore(1);
   });
 
   restoreProcess.on('exit', (code, signal) => {
     if (code) {
       console.log(`Process exit with code: ${code}`);
-      exit(mongoose, code);
+      finishRestore(code);
     } else if (signal) {
       console.log(`Process killed with signal: ${signal}`);
-      exit(mongoose, 1);
+      finishRestore(1);
     } else {
       // check if gZip is enabled
       if (!gZip) {
@@ -163,7 +224,7 @@ function restore_backup(mongoose, backupPath, extractedPath, gZip) {
 
       // restore backup complete
       console.log(`Backup restored from ${path.basename(backupPath)} successfully`);
-      exit(mongoose, 0);
+      finishRestore(0);
     }
   });
 }
@@ -272,7 +333,10 @@ if (process.argv[2] != null && process.argv[2] != '') {
               // check if the "restore backup" process is already running
               if (lib.is_locked([restoreLockName]) == false) {
                 // create a new restore lock before checking the rest of the locks to minimize problems with running scripts at the same time
-                lib.create_lock(restoreLockName);
+                if (!lib.create_lock(restoreLockName)) {
+                  console.log("Restore aborted: unable to acquire lock");
+                  exit(mongoose, 2);
+                }
 
                 // ensure the lock will be deleted on exit
                 lockCreated = true;

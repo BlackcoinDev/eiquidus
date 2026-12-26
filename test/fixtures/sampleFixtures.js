@@ -32,7 +32,7 @@ function createSampleDbDocuments() {
         balance: D('4000000000')
       },
       {
-        a_id: 'blk1qexamplebech32address00000000000000000',
+        a_id: 'blk1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
         received: D('1000000000'),
         sent: D('0'),
         balance: D('1000000000')
@@ -54,7 +54,7 @@ function createSampleDbDocuments() {
       {
         txid: tx101Id,
         vin: [{ addresses: 'B62qre3erTHsQckNu8F7B5p2A1G9vK8z11', amount: D('1000000000') }],
-        vout: [{ addresses: 'blk1qexamplebech32address00000000000000000', amount: D('1000000000') }],
+        vout: [{ addresses: 'blk1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh', amount: D('1000000000') }],
         total: D('1000000000'),
         timestamp: 1700000164,
         blockhash: block101Hash,
@@ -67,7 +67,7 @@ function createSampleDbDocuments() {
     addresstxes: [
       { a_id: 'B62qre3erTHsQckNu8F7B5p2A1G9vK8z11', blockindex: 100, txid: tx100Id, amount: D('5000000000') },
       { a_id: 'B62qre3erTHsQckNu8F7B5p2A1G9vK8z11', blockindex: 101, txid: tx101Id, amount: D('-1000000000') },
-      { a_id: 'blk1qexamplebech32address00000000000000000', blockindex: 101, txid: tx101Id, amount: D('1000000000') }
+      { a_id: 'blk1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh', blockindex: 101, txid: tx101Id, amount: D('1000000000') }
     ],
     richlists: [
       {

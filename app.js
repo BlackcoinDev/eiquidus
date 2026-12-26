@@ -8,13 +8,63 @@ var express = require('express'),
     routes = require('./routes/index'),
     lib = require('./lib/explorer'),
     db = require('./lib/database'),
+    security = require('./lib/security'),
     package_metadata = require('./package.json');
 var app = express();
+app.locals.safeJson = security.safeJson;
 var apiAccessList = [];
 var viewPaths = [path.join(__dirname, 'views')]
 var pluginRoutes = [];
 const { exec } = require('child_process');
 const Decimal = require('decimal.js');
+
+function handleTlsRedirect(req, res, next) {
+  if (req.secure) {
+    next();
+    return;
+  }
+
+  const allowedHosts = Array.isArray(settings.webserver.tls.allowed_hosts)
+    ? settings.webserver.tls.allowed_hosts.filter((h) => typeof h === 'string' && h.trim().length > 0).map((h) => h.trim())
+    : [];
+
+  if (allowedHosts.length === 0) {
+    res.status(400).end('TLS redirect requires webserver.tls.allowed_hosts to be configured');
+    return;
+  }
+
+  const rawHost = (typeof req.headers.host === 'string' ? req.headers.host.trim() : '');
+  if (!security.isValidHostname(rawHost)) {
+    res.status(400).end('Invalid Host header');
+    return;
+  }
+
+  let hostname = rawHost;
+  if (rawHost.startsWith('[')) {
+    const closeIdx = rawHost.indexOf(']');
+    hostname = rawHost.slice(0, closeIdx + 1);
+  } else {
+    const colonIdx = rawHost.indexOf(':');
+    if (colonIdx > -1)
+      hostname = rawHost.slice(0, colonIdx);
+  }
+
+  const lowerHost = hostname.toLowerCase();
+  const canonicalHost = allowedHosts.find((h) => h.toLowerCase() === lowerHost);
+  if (!canonicalHost) {
+    res.status(400).end('Disallowed Host header');
+    return;
+  }
+
+  const tlsPort = settings.webserver.tls.port;
+  const targetHost = canonicalHost + (tlsPort != 443 ? ':' + tlsPort.toString() : '');
+  const safePath = (typeof req.url === 'string' && req.url.startsWith('/') && !req.url.startsWith('//')) ? req.url : '/';
+
+  res.redirect(301, 'https://' + targetHost + safePath);
+}
+
+app._handleTlsRedirect = handleTlsRedirect;
+app._validateCaptcha = validate_captcha;
 
 // pass wallet rpc connection info to nodeapi
 nodeapi.setWalletDetails(settings.wallet);
@@ -40,18 +90,7 @@ nodeapi.setAccess('only', apiAccessList);
 
 // determine if http traffic should be forwarded to https
 if (settings.webserver.tls.enabled == true && settings.webserver.tls.always_redirect == true) {
-  app.use(function(req, res, next) {
-    if (req.secure) {
-      // continue without redirecting
-      next();
-    } else {
-      // add webserver port to the host value if it does not already exist
-      const host = req.headers.host + (req.headers.host.indexOf(':') > -1 ? '' : ':' + settings.webserver.port.toString());
-
-      // redirect to the correct https page
-      res.redirect(301, 'https://' + host.replace(':' + settings.webserver.port.toString(), (settings.webserver.tls.port != 443 ? ':' + settings.webserver.tls.port.toString() : '')) + req.url);
-    }
-  });
+  app.use(handleTlsRedirect);
 }
 
 // determine if cors should be enabled
@@ -183,31 +222,47 @@ pluginRoutes.forEach(function (r) {
 
 // post method to claim an address using verifymessage functionality
 app.post('/claim', function(req, res) {
+  if (settings.claim_address_page.enabled !== true) {
+    res.status(403).json({'status': 'failed', 'error': true, 'message': 'Address claiming is disabled'});
+    return;
+  }
+
+  const body = (req.body && typeof req.body === 'object') ? req.body : {};
+  const normalizedAddress = security.normalizeAddressQuery(body.address, { allowSpecial: false });
+  if (!normalizedAddress) {
+    res.status(400).json({'status': 'failed', 'error': true, 'message': 'Wallet address is missing or invalid'});
+    return;
+  }
+
+  if (typeof body.signature !== 'string' || body.signature.trim().length === 0 || body.signature.length > 256) {
+    res.status(400).json({'status': 'failed', 'error': true, 'message': 'Signature is missing or invalid'});
+    return;
+  }
+
+  const rawMessage = (body.message == null ? '' : body.message);
+  if (typeof rawMessage !== 'string' || rawMessage.length > 50 || /[\x00-\x1F\x7F]/.test(rawMessage)) {
+    res.status(400).json({'status': 'failed', 'error': true, 'message': 'Display name is invalid or exceeds maximum length (50)'});
+    return;
+  }
+
   // validate captcha if applicable
-  validate_captcha(settings.claim_address_page.enable_captcha, req.body, function(captcha_error) {
-    // check if there was a problem with captcha
+  validate_captcha(settings.claim_address_page.enable_captcha, body, function(captcha_error) {
     if (captcha_error) {
-      // show the captcha error
       res.json({'status': 'failed', 'error': true, 'message': 'The captcha validation failed'});
     } else {
-      // filter bad words if enabled
-      filter_bad_words((req.body.message == null || req.body.message == '' ? '' : req.body.message), function(claim_error, message) {
-        // check if there was an error or if the message was filtered
+      filter_bad_words(rawMessage, function(claim_error, message) {
         if (claim_error != null) {
-          // an error occurred with loading the bad-words filter
           res.json({'status': 'failed', 'error': true, 'message': 'Error loading the bad-words filter: ' + claim_error});
-        } else if (message == req.body.message) {
-          // call the verifymessage api
-          lib.verify_message(req.body.address, req.body.signature, req.body.message, function(body) {
-            if (body == false)
+        } else if (message == rawMessage) {
+          lib.verify_message(normalizedAddress, body.signature, rawMessage, function(verified) {
+            if (verified == false)
               res.json({'status': 'failed', 'error': true, 'message': 'Invalid signature'});
-            else if (body == true) {
-              db.update_claim_name(req.body.address, req.body.message, function(val) {
-                // check if the update was successful
+            else if (verified == true) {
+              db.update_claim_name(normalizedAddress, rawMessage, function(val) {
                 if (val == '')
                   res.json({'status': 'success'});
                 else if (val == 'no_address')
-                  res.json({'status': 'failed', 'error': true, 'message': 'Wallet address ' + req.body.address + ' is not valid or does not have any transactions'});
+                  res.json({'status': 'failed', 'error': true, 'message': 'Wallet address ' + normalizedAddress + ' is not valid or does not have any transactions'});
                 else
                   res.json({'status': 'failed', 'error': true, 'message': 'Wallet address or signature is invalid'});
               });
@@ -215,8 +270,7 @@ app.post('/claim', function(req, res) {
               res.json({'status': 'failed', 'error': true, 'message': 'Wallet address or signature is invalid'});
           });
         } else {
-          // message was filtered which would change the signature
-          res.json({'status': 'failed', 'error': true, 'message': 'Display name contains bad words and cannot be saved: ' + message});
+          res.json({'status': 'failed', 'error': true, 'message': 'Display name contains bad words and cannot be saved'});
         }
       });
     }
@@ -224,84 +278,83 @@ app.post('/claim', function(req, res) {
 });
 
 function validate_captcha(captcha_enabled, data, cb) {
-  // check if captcha is enabled for the requested feature
   if (captcha_enabled == true) {
-    // determine the captcha type
-    if (settings.captcha.google_recaptcha3.enabled == true) {
-      if (data.google_recaptcha3 != null) {
-        const request = require('postman-request');
+    const safeData = (data && typeof data === 'object') ? data : {};
+    const request = require('postman-request');
 
-        request({uri: 'https://www.google.com/recaptcha/api/siteverify?secret=' + settings.captcha.google_recaptcha3.secret_key + '&response=' + data.google_recaptcha3, json: true}, function (error, response, body) {
-          if (error) {
-            // an error occurred while trying to validate the captcha
+    if (settings.captcha.google_recaptcha3.enabled == true) {
+      if (typeof safeData.google_recaptcha3 === 'string' && safeData.google_recaptcha3.length > 0) {
+        request.post({
+          uri: 'https://www.google.com/recaptcha/api/siteverify',
+          form: {
+            secret: settings.captcha.google_recaptcha3.secret_key,
+            response: safeData.google_recaptcha3
+          },
+          json: true,
+          timeout: 10000
+        }, function (error, response, body) {
+          if (error || body == null || typeof body !== 'object')
             return cb(true);
-          } else if (body == null || body == '' || typeof body !== 'object') {
-            // return data is invalid
+          if (body.success !== true)
             return cb(true);
-          } else if (body.score == null || body.score < settings.captcha.google_recaptcha3.pass_score) {
-            // captcha challenge failed
+          if (body.action !== 'submit')
             return cb(true);
-          } else {
-            // captcha challenge passed
-            return cb(false);
-          }
+          const expectedHost = (typeof settings.captcha.google_recaptcha3.expected_hostname === 'string')
+            ? settings.captcha.google_recaptcha3.expected_hostname.trim().toLowerCase()
+            : '';
+          if (expectedHost && (typeof body.hostname !== 'string' || body.hostname.toLowerCase() !== expectedHost))
+            return cb(true);
+          if (typeof body.score !== 'number' || !Number.isFinite(body.score) || body.score < settings.captcha.google_recaptcha3.pass_score)
+            return cb(true);
+          return cb(false);
         });
       } else {
-        // a captcha response wasn't received
         return cb(true);
       }
     } else if (settings.captcha.google_recaptcha2.enabled == true) {
-      if (data.google_recaptcha2 != null) {
-        const request = require('postman-request');
-
-        request({uri: 'https://www.google.com/recaptcha/api/siteverify?secret=' + settings.captcha.google_recaptcha2.secret_key + '&response=' + data.google_recaptcha2, json: true}, function (error, response, body) {
-          if (error) {
-            // an error occurred while trying to validate the captcha
+      if (typeof safeData.google_recaptcha2 === 'string' && safeData.google_recaptcha2.length > 0) {
+        request.post({
+          uri: 'https://www.google.com/recaptcha/api/siteverify',
+          form: {
+            secret: settings.captcha.google_recaptcha2.secret_key,
+            response: safeData.google_recaptcha2
+          },
+          json: true,
+          timeout: 10000
+        }, function (error, response, body) {
+          if (error || body == null || typeof body !== 'object')
             return cb(true);
-          } else if (body == null || body == '' || typeof body !== 'object') {
-            // return data is invalid
+          if (body.success !== true)
             return cb(true);
-          } else if (body.success == null || body.success == false) {
-            // captcha challenge failed
-            return cb(true);
-          } else {
-            // captcha challenge passed
-            return cb(false);
-          }
+          return cb(false);
         });
       } else {
-        // a captcha response wasn't received
         return cb(true);
       }
     } else if (settings.captcha.hcaptcha.enabled == true) {
-      if (data.hcaptcha != null) {
-        const request = require('postman-request');
-
-        request({uri: 'https://hcaptcha.com/siteverify?secret=' + settings.captcha.hcaptcha.secret_key + '&response=' + data.hcaptcha, json: true}, function (error, response, body) {
-          if (error) {
-            // an error occurred while trying to validate the captcha
+      if (typeof safeData.hcaptcha === 'string' && safeData.hcaptcha.length > 0) {
+        request.post({
+          uri: 'https://hcaptcha.com/siteverify',
+          form: {
+            secret: settings.captcha.hcaptcha.secret_key,
+            response: safeData.hcaptcha
+          },
+          json: true,
+          timeout: 10000
+        }, function (error, response, body) {
+          if (error || body == null || typeof body !== 'object')
             return cb(true);
-          } else if (body == null || body == '' || typeof body !== 'object') {
-            // return data is invalid
+          if (body.success !== true)
             return cb(true);
-          } else if (body.success == null || body.success == false) {
-            // captcha challenge failed
-            return cb(true);
-          } else {
-            // captcha challenge passed
-            return cb(false);
-          }
+          return cb(false);
         });
       } else {
-        // a captcha response wasn't received
         return cb(true);
       }
     } else {
-      // no captcha options are enabled
       return cb(false);
     }
   } else {
-    // captcha is not enabled for this feature
     return cb(false);
   }
 }
@@ -329,96 +382,110 @@ function filter_bad_words(msg, cb) {
 
 // post method to receive data from a plugin
 app.post('/plugin-request', function(req, res) {
+  const configuredSecret = settings.plugins && settings.plugins.plugin_secret_code;
+  if (typeof configuredSecret !== 'string' || configuredSecret.length === 0) {
+    res.status(403).json({'status': 'failed', 'error': true, 'message': 'Plugin requests are disabled'});
+    return;
+  }
+
+  let dataObject = null;
+  try {
+    if (req.body && typeof req.body.data === 'string')
+      dataObject = JSON.parse(req.body.data);
+  } catch {
+    dataObject = null;
+  }
+
+  if (dataObject == null || typeof dataObject !== 'object' || Object.keys(dataObject).length === 0) {
+    res.status(400).json({'status': 'failed', 'error': true, 'message': 'POST data is missing or not in the correct format'});
+    return;
+  }
+
+  const providedSecret = (dataObject.plugin_data && typeof dataObject.plugin_data.secret_code === 'string') ? dataObject.plugin_data.secret_code : '';
+  if (!security.timingSafeEqualStr(configuredSecret, providedSecret)) {
+    res.status(403).json({'status': 'failed', 'error': true, 'message': 'Secret code is missing or incorrect'});
+    return;
+  }
+
+  if (dataObject.plugin_data.coin_name == null || dataObject.plugin_data.coin_name === '') {
+    res.status(400).json({'status': 'failed', 'error': true, 'message': 'Coin name is missing'});
+    return;
+  }
+
+  const tableData = dataObject.table_data;
+  if (tableData == null || !Array.isArray(tableData)) {
+    res.status(400).json({'status': 'failed', 'error': true, 'message': 'table_data from POST data is missing or empty'});
+    return;
+  }
+
+  const pluginName = (typeof dataObject.plugin_data.plugin_name === 'string' ? dataObject.plugin_data.plugin_name : '');
+  if (!/^[a-zA-Z0-9_-]+$/.test(pluginName)) {
+    res.status(400).json({'status': 'failed', 'error': true, 'message': 'Invalid plugin name'});
+    return;
+  }
+
+  const pluginObj = settings.plugins.allowed_plugins.find(item => item.plugin_name === pluginName);
+  if (pluginObj == null) {
+    res.status(403).json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is not defined in settings`});
+    return;
+  }
+
+  if (!pluginObj.enabled) {
+    res.status(403).json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is not enabled`});
+    return;
+  }
+
+  if (!db.fs.existsSync(`./plugins/${pluginName}`)) {
+    res.status(404).json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is not installed in the plugins directory`});
+    return;
+  }
+
+  if (!db.fs.existsSync(`./plugins/${pluginName}/lib/server_functions.js`)) {
+    res.status(500).json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is missing the /lib/server_functions.js file`});
+    return;
+  }
+
   const pluginLockName = 'plugin';
+  if (lib.is_locked([pluginLockName], true) == true) {
+    res.status(409).json({'status': 'failed', 'error': true, 'message': 'Another plugin request is already running..'});
+    return;
+  }
 
-  // check if another plugin request is already running
-  if (lib.is_locked([pluginLockName], true) == true)
-    res.json({'status': 'failed', 'error': true, 'message': `Another plugin request is already running..`});
-  else {
-    // create a new plugin lock before checking the rest of the locks to minimize problems with running scripts at the same time
-    lib.create_lock(pluginLockName);
+  if (!lib.create_lock(pluginLockName)) {
+    res.status(409).json({'status': 'failed', 'error': true, 'message': 'Another plugin request is already running..'});
+    return;
+  }
 
-    // check the backup, restore and delete locks since those functions would be problematic when updating data
-    if (lib.is_locked(['backup', 'restore', 'delete'], true) == true) {
+  let lockReleased = false;
+  function releaseLock() {
+    if (!lockReleased) {
+      lockReleased = true;
       lib.remove_lock(pluginLockName);
-      res.json({'status': 'failed', 'error': true, 'message': `Another script has locked the database..`});
-    } else {
-      // all lock tests passed. OK to run plugin request
-
-      let dataObject = {};
-
-      try {
-        // attempt to parse the POST data field into a JSON object
-        dataObject = JSON.parse(req.body.data);
-      } catch {
-        // do nothing. errors will be handled below
-      }
-
-      // check if the dataObject was populated
-      if (dataObject == null || JSON.stringify(dataObject) === '{}') {
-        lib.remove_lock(pluginLockName);
-        res.json({'status': 'failed', 'error': true, 'message': 'POST data is missing or not in the correct format'});
-      } else {
-        // check if the plugin secret code is correct and if the coin name was specified
-        if (dataObject.plugin_data == null || settings.plugins.plugin_secret_code != dataObject.plugin_data.secret_code) {
-          lib.remove_lock(pluginLockName);
-          res.json({'status': 'failed', 'error': true, 'message': 'Secret code is missing or incorrect'});
-        } else if (dataObject.plugin_data.coin_name == null || dataObject.plugin_data.coin_name == '') {
-          lib.remove_lock(pluginLockName);
-          res.json({'status': 'failed', 'error': true, 'message': 'Coin name is missing'});
-        } else {
-          const tableData = dataObject.table_data;
-
-          // check if the table_data seems valid
-          if (tableData == null || !Array.isArray(tableData)) {
-            lib.remove_lock(pluginLockName);
-            res.json({'status': 'failed', 'error': true, 'message': `table_data from POST data is missing or empty`});
-          } else {
-            const pluginName = (dataObject.plugin_data.plugin_name == null ? '' : dataObject.plugin_data.plugin_name);
-            const pluginObj = settings.plugins.allowed_plugins.find(item => item.plugin_name === pluginName && pluginName != '');
-
-            // check if the requested plugin was found in the settings
-            if (pluginObj == null) {
-              lib.remove_lock(pluginLockName);
-              res.json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is not defined in settings`});
-            } else {
-              // check if the requested plugin is enabled
-              if (!pluginObj.enabled) {
-                lib.remove_lock(pluginLockName);
-                res.json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is not enabled`});
-              } else {
-                // check if the plugin exists in the plugins directory
-                if (!db.fs.existsSync(`./plugins/${pluginName}`)) {
-                  lib.remove_lock(pluginLockName);
-                  res.json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is not installed in the plugins directory`});
-                } else {
-                  // check if the plugin's server_functions file exists
-                  if (!db.fs.existsSync(`./plugins/${pluginName}/lib/server_functions.js`)) {
-                    lib.remove_lock(pluginLockName);
-                    res.json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is missing the /lib/server_functions.js file`});
-                  } else {
-                    // load the server_functions.js file from the plugin
-                    const serverFunctions = require(`./plugins/${pluginName}/lib/server_functions`);
-
-                    // check if the process_plugin_request function exists
-                    if (typeof serverFunctions.process_plugin_request !== 'function') {
-                      lib.remove_lock(pluginLockName);
-                      res.json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is missing the process_plugin_request function`});
-                    } else {
-                      // call the process_plugin_request function to process the new table data
-                      serverFunctions.process_plugin_request(dataObject.plugin_data.coin_name, tableData, settings.sync.update_timeout, function(response) {
-                        lib.remove_lock(pluginLockName);
-                        res.json(response);
-                      });
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
     }
+  }
+
+  try {
+    if (lib.is_locked(['backup', 'restore', 'delete'], true) == true) {
+      releaseLock();
+      res.status(409).json({'status': 'failed', 'error': true, 'message': 'Another script has locked the database..'});
+      return;
+    }
+
+    const serverFunctions = require(`./plugins/${pluginName}/lib/server_functions`);
+    if (typeof serverFunctions.process_plugin_request !== 'function') {
+      releaseLock();
+      res.status(500).json({'status': 'failed', 'error': true, 'message': `Plugin '${pluginName}' is missing the process_plugin_request function`});
+      return;
+    }
+
+    serverFunctions.process_plugin_request(dataObject.plugin_data.coin_name, tableData, settings.sync.update_timeout, function(response) {
+      releaseLock();
+      res.json(response);
+    });
+  } catch (err) {
+    releaseLock();
+    console.error(err);
+    res.status(500).json({'status': 'failed', 'error': true, 'message': 'Error processing plugin request'});
   }
 });
 
@@ -439,11 +506,11 @@ app.use('/ext/getaddress/:hash', function(req, res) {
   // check if the getaddress api is enabled
   if (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getaddress.enabled == true) {
     db.get_address(req.params.hash, false, function(address) {
-      db.get_address_txs_ajax(req.params.hash, 0, settings.api_page.public_apis.ext.getaddresstxs.max_items_per_query, function(txs, count) {
-        if (address) {
+      if (address) {
+        db.get_address_txs_ajax(address.a_id, 0, settings.api_page.public_apis.ext.getaddresstxs.max_items_per_query, function(txs, count) {
           let last_txs = [];
 
-          for (i = 0; i < txs.length; i++) {
+          for (let i = 0; i < txs.length; i++) {
             if (typeof txs[i].txid !== "undefined") {
               let out = new Decimal('0');
               let vin = new Decimal('0');
@@ -451,12 +518,12 @@ app.use('/ext/getaddress/:hash', function(req, res) {
               let row = {};
 
               txs[i].vout.forEach(function (r) {
-                if (r.addresses == req.params.hash)
+                if (r.addresses == address.a_id)
                   out = out.add(new Decimal(r.amount.toString()).toString());
               });
 
               txs[i].vin.forEach(function (s) {
-                if (s.addresses == req.params.hash)
+                if (s.addresses == address.a_id)
                   vin = vin.add(new Decimal(s.amount.toString()).toString());
               });
 
@@ -479,9 +546,9 @@ app.use('/ext/getaddress/:hash', function(req, res) {
           };
 
           res.send(a_ext);
-        } else
-          res.send({ error: 'address not found.', hash: req.params.hash});
-      });
+        });
+      } else
+        res.send({ error: 'address not found.', hash: req.params.hash});
     });
   } else
     res.end(settings.localization.method_disabled);
@@ -575,195 +642,203 @@ app.use('/ext/getcurrentprice', function(req, res) {
   if (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getcurrentprice.enabled == true) {
     db.get_stats(settings.coin.name, function (stats) {
       const currency = lib.get_market_currency_code();
-
-      eval('var p_ext = { "last_price_' + currency.toLowerCase() + '": new Decimal(stats.last_price.toString()).toFixed(), "last_price_usd": new Decimal(stats.last_usd_price.toString()).toFixed(), }');
+      const priceKey = 'last_price_' + currency.toLowerCase();
+      const p_ext = {
+        [priceKey]: new Decimal(stats && stats.last_price != null ? stats.last_price.toString() : '0').toFixed(),
+        last_price_usd: new Decimal(stats && stats.last_usd_price != null ? stats.last_usd_price.toString() : '0').toFixed()
+      };
       res.send(p_ext);
     });
   } else
-    res.end(settings.localization.method_disabled);
+    res.status(403).end(settings.localization.method_disabled);
 });
 
 app.use('/ext/getbasicstats', function(req, res) {
   // check if the getbasicstats api is enabled
   if (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getbasicstats.enabled == true) {
-    // lookup stats
     db.get_stats(settings.coin.name, function (stats) {
       const currency = lib.get_market_currency_code();
+      const priceKey = 'last_price_' + currency.toLowerCase();
+      const baseStats = {
+        block_count: (stats && stats.count ? stats.count : 0),
+        money_supply: new Decimal(stats == null || stats.supply == null ? '0' : stats.supply.toString()).toFixed(),
+        [priceKey]: new Decimal(stats == null || stats.last_price == null ? '0' : stats.last_price.toString()).toFixed(),
+        last_price_usd: new Decimal(stats == null || stats.last_usd_price == null ? '0' : stats.last_usd_price.toString()).toFixed()
+      };
 
-      // check if the masternode count api is enabled
       if (settings.api_page.public_apis.rpc.getmasternodecount.enabled == true && settings.api_cmds['getmasternodecount'] != null && settings.api_cmds['getmasternodecount'] != '') {
-        // masternode count api is available
         lib.get_masternodecount(function(masternodestotal) {
-          eval('var p_ext = { "block_count": (stats.count ? stats.count : 0), "money_supply": new Decimal(stats.supply == null ? "0" : stats.supply.toString()).toFixed(), "last_price_' + currency.toLowerCase() + '": new Decimal(stats.last_price.toString()).toFixed(), "last_price_usd": new Decimal(stats.last_usd_price.toString()).toFixed(), "masternode_count": (masternodestotal == null ? 0 : masternodestotal.total) }');
-          res.send(p_ext);
+          res.send(Object.assign({}, baseStats, {
+            masternode_count: (masternodestotal == null ? 0 : masternodestotal.total)
+          }));
         });
       } else {
-        // masternode count api is not available
-        eval('var p_ext = { "block_count": (stats.count ? stats.count : 0), "money_supply": new Decimal(stats.supply == null ? "0" : stats.supply.toString()).toFixed(), "last_price_' + currency.toLowerCase() + '": new Decimal(stats.last_price.toString()).toFixed(), "last_price_usd": new Decimal(stats.last_usd_price.toString()).toFixed() }');
-        res.send(p_ext);
+        res.send(baseStats);
       }
     });
   } else
-    res.end(settings.localization.method_disabled);
+    res.status(403).end(settings.localization.method_disabled);
 });
 
 app.use('/ext/getlasttxs/:min', function(req, res) {
-  // check if the getlasttxs api is enabled or else check the headers to see if it matches an internal ajax request from the explorer itself (TODO: come up with a more secure method of whitelisting ajax calls from the explorer)
-  if ((settings.api_page.enabled == true && settings.api_page.public_apis.ext.getlasttxs.enabled == true) || (req.headers['x-requested-with'] != null && req.headers['x-requested-with'].toLowerCase() == 'xmlhttprequest' && req.headers.referer != null && req.headers.accept.indexOf('text/javascript') > -1 && req.headers.accept.indexOf('application/json') > -1)) {
-    var min = req.params.min, start, length, internal = false;
-    // split url suffix by forward slash and remove blank entries
-    var split = req.url.split('/').filter(function(v) { return v; });
-    // determine how many parameters were passed
-    switch (split.length) {
-      case 2:
-        // capture start and length
+  const apiEnabled = (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getlasttxs.enabled == true);
+  var min = req.params.min, start, length, internal = false;
+  var split = req.path.split('/').filter(function(v) { return v; });
+  switch (split.length) {
+    case 2:
+      start = split[0];
+      length = split[1];
+      break;
+    default:
+      if (split.length == 1) {
+        start = split[0];
+      } else if (split.length >= 2) {
         start = split[0];
         length = split[1];
-        break;
-      default:
-        if (split.length == 1) {
-          // capture start
-          start = split[0];
-        } else if (split.length >= 2) {
-          // capture start and length
-          start = split[0];
-          length = split[1];
-          // check if this is an internal request
-          if (split.length > 2 && split[2] == 'internal')
-            internal = true;
-        }
-
-        break;
-    }
-
-    // fix parameters
-    if (typeof length === 'undefined' || isNaN(length) || length > settings.api_page.public_apis.ext.getlasttxs.max_items_per_query)
-      length = settings.api_page.public_apis.ext.getlasttxs.max_items_per_query;
-    if (typeof start === 'undefined' || isNaN(start) || start < 0)
-      start = 0;
-    if (typeof min === 'undefined' || isNaN(min) || min < 0)
-      min  = 0;
-    else
-      min  = (min * 100000000);
-
-    db.get_last_txs(start, length, min, internal, function(data, count) {
-      // check if this is an internal request
-      if (internal) {
-        // display data formatted for internal datatable
-        res.json({"data": data, "recordsTotal": count, "recordsFiltered": count});
-      } else {
-        // display data in more readable format for public api
-        res.json(data);
+        if (split.length > 2 && split[2] == 'internal')
+          internal = true;
       }
-    });
-  } else
-    res.end(settings.localization.method_disabled);
+      break;
+  }
+
+  const minNum = (typeof min === 'undefined' || isNaN(min) || Number(min) < 0) ? 0 : Number(min);
+  const movementMin = (settings.movement_page && settings.movement_page.movement_table) ? Number(settings.movement_page.movement_table.min_amount) : NaN;
+  const uiAllowedForMin = (minNum === 0) || (settings.movement_page.enabled == true && minNum === movementMin);
+
+  // Note: eIquidus is a public explorer with no user sessions. As documented in
+  // settings.json.template, disabling public API flags hides the public JSON API
+  // routes (/ext/getlasttxs without /internal), while the /internal DataTable
+  // variant remains intentionally reachable for enabled public pages:
+  //   - min === 0 mirrors the public / (index) transaction table
+  //   - min === movement_table.min_amount requires movement_page.enabled === true
+  if (internal) {
+    if (!uiAllowedForMin) {
+      res.status(403).end(settings.localization.method_disabled);
+      return;
+    }
+  } else if (!apiEnabled) {
+    res.status(403).end(settings.localization.method_disabled);
+    return;
+  }
+
+  const maxItems = settings.api_page.public_apis.ext.getlasttxs.max_items_per_query;
+  const parsedLength = parseInt(length, 10);
+  length = (!Number.isFinite(parsedLength) || parsedLength < 1 || parsedLength > maxItems) ? maxItems : parsedLength;
+  const parsedStart = parseInt(start, 10);
+  start = (!Number.isFinite(parsedStart) || parsedStart < 0) ? 0 : parsedStart;
+  min = minNum * 100000000;
+
+  db.get_last_txs(start, length, min, internal, function(data, count) {
+    if (internal) {
+      res.json({"data": data, "recordsTotal": count, "recordsFiltered": count});
+    } else {
+      res.json(data);
+    }
+  });
 });
 
 app.use('/ext/getaddresstxs/:address/:start/:length', function(req, res) {
-  // check if the getaddresstxs api is enabled or else check the headers to see if it matches an internal ajax request from the explorer itself (TODO: come up with a more secure method of whitelisting ajax calls from the explorer)
-  if ((settings.api_page.enabled == true && settings.api_page.public_apis.ext.getaddresstxs.enabled == true) || (req.headers['x-requested-with'] != null && req.headers['x-requested-with'].toLowerCase() == 'xmlhttprequest' && req.headers.referer != null && req.headers.accept.indexOf('text/javascript') > -1 && req.headers.accept.indexOf('application/json') > -1)) {
-    let internal = false;
+  const apiEnabled = (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getaddresstxs.enabled == true);
+  const split = req.path.split('/').filter(function(v) { return v; });
+  const internal = (split.length > 0 && split[0] == 'internal');
 
-    // split url suffix by forward slash and remove blank entries
-    const split = req.url.split('/').filter(function(v) { return v; });
+  // Intentionally public UI endpoint mirroring the /address/:hash page table
+  // (capped by max_items_per_query and normalized via normalizeAddressQuery).
+  // The public JSON API variant (without /internal) strictly requires
+  // api_page.enabled && public_apis.ext.getaddresstxs.enabled.
+  if (!internal && !apiEnabled) {
+    res.status(403).end(settings.localization.method_disabled);
+    return;
+  }
 
-    // check if this is an internal request
-    if (split.length > 0 && split[0] == 'internal')
-      internal = true;
+  const normalizedAddr = security.normalizeAddressQuery(req.params.address);
+  if (!normalizedAddr) {
+    res.json(internal ? { data: [], recordsTotal: 0, recordsFiltered: 0 } : []);
+    return;
+  }
 
-    // fix parameters
-    if (typeof req.params.length === 'undefined' || isNaN(req.params.length) || req.params.length > settings.api_page.public_apis.ext.getaddresstxs.max_items_per_query)
-      req.params.length = settings.api_page.public_apis.ext.getaddresstxs.max_items_per_query;
-    if (typeof req.params.start === 'undefined' || isNaN(req.params.start) || req.params.start < 0)
-      req.params.start = 0;
-    if (typeof req.params.min === 'undefined' || isNaN(req.params.min) || req.params.min < 0)
-      req.params.min  = 0;
-    else
-      req.params.min  = (req.params.min * 100000000);
+  const maxItems = settings.api_page.public_apis.ext.getaddresstxs.max_items_per_query;
+  const parsedLength = parseInt(req.params.length, 10);
+  const safeLength = (!Number.isFinite(parsedLength) || parsedLength < 1 || parsedLength > maxItems) ? maxItems : parsedLength;
+  const parsedStart = parseInt(req.params.start, 10);
+  const safeStart = (!Number.isFinite(parsedStart) || parsedStart < 0) ? 0 : parsedStart;
 
-    db.get_address_txs_ajax(req.params.address, req.params.start, req.params.length, function(txs, count) {
-      let data = [];
+  db.get_address_txs_ajax(normalizedAddr, safeStart, safeLength, function(txs, count) {
+    let data = [];
 
-      for (i = 0; i < txs.length; i++) {
-        if (typeof txs[i].txid !== "undefined") {
-          const balance = new Decimal(txs[i].balance.toString());
-          let out = new Decimal('0');
-          let vin = new Decimal('0');
+    for (let i = 0; i < txs.length; i++) {
+      if (typeof txs[i].txid !== "undefined") {
+        const balance = new Decimal(txs[i].balance.toString());
+        let out = new Decimal('0');
+        let vin = new Decimal('0');
 
-          txs[i].vout.forEach(function(r) {
-            if (r.addresses == req.params.address)
-              out = out.add(new Decimal(r.amount.toString()));
-          });
+        txs[i].vout.forEach(function(r) {
+          if (r.addresses == normalizedAddr)
+            out = out.add(new Decimal(r.amount.toString()));
+        });
 
-          txs[i].vin.forEach(function(s) {
-            if (s.addresses == req.params.address)
-              vin = vin.add(new Decimal(s.amount.toString()));
-          });
+        txs[i].vin.forEach(function(s) {
+          if (s.addresses == normalizedAddr)
+            vin = vin.add(new Decimal(s.amount.toString()));
+        });
 
-          if (internal) {
-            let row = [];
-            let updown = '';
-            let amount = new Decimal('0');
-            let amountString = '';
-            let rowclass = 'table-info';
+        if (internal) {
+          let row = [];
+          let updown = '';
+          let amount = new Decimal('0');
+          let amountString = '';
+          let rowclass = 'table-info';
 
-            if (out.gt(0) && vin.gt(0)) {
-              amount = out.sub(vin);
+          if (out.gt(0) && vin.gt(0)) {
+            amount = out.sub(vin);
 
-              if (amount.lt(0)) {
-                amountString = lib.format_decimal_string(amount.mul(-1).div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
-                updown = '-';
-              } else if (amount.gt(0)) {
-                amountString = lib.format_decimal_string(amount.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
-                updown = '+';
-              } else
-                amountString = lib.format_decimal_string(amount.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
-            } else if (out.gt(0)) {
-              amountString = lib.format_decimal_string(out.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
-              updown = '+';
-              rowclass = 'table-success';
-            } else {
-              amountString = lib.format_decimal_string(vin.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
+            if (amount.lt(0)) {
+              amountString = lib.format_decimal_string(amount.mul(-1).div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
               updown = '-';
-              rowclass = 'table-danger';
-            }
-
-            row.push(txs[i].timestamp);
-            row.push(txs[i].txid);
-            row.push(lib.format_decimal_string(balance.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 }));
-            row.push(amountString);
-            row.push(updown);
-            row.push(rowclass);
-
-            data.push(row);
+            } else if (amount.gt(0)) {
+              amountString = lib.format_decimal_string(amount.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
+              updown = '+';
+            } else
+              amountString = lib.format_decimal_string(amount.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
+          } else if (out.gt(0)) {
+            amountString = lib.format_decimal_string(out.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
+            updown = '+';
+            rowclass = 'table-success';
           } else {
-            data.push({
-              timestamp: txs[i].timestamp,
-              txid: txs[i].txid,
-              sent: vin.div(100000000).toString(),
-              received: out.div(100000000).toString(),
-              balance: balance.div(100000000).toString()
-            });
+            amountString = lib.format_decimal_string(vin.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
+            updown = '-';
+            rowclass = 'table-danger';
           }
+
+          row.push(txs[i].timestamp);
+          row.push(txs[i].txid);
+          row.push(lib.format_decimal_string(balance.div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 }));
+          row.push(amountString);
+          row.push(updown);
+          row.push(rowclass);
+
+          data.push(row);
+        } else {
+          data.push({
+            timestamp: txs[i].timestamp,
+            txid: txs[i].txid,
+            sent: vin.div(100000000).toString(),
+            received: out.div(100000000).toString(),
+            balance: balance.div(100000000).toString()
+          });
         }
       }
+    }
 
-      // check if this is an internal request
-      if (internal) {
-        // display data formatted for internal datatable
-        res.json({"data": data, "recordsTotal": count, "recordsFiltered": count});
-      } else {
-        // display data in more readable format for public api
-        res.json(data);
-      }
-    });
-  } else
-    res.end(settings.localization.method_disabled);
+    if (internal) {
+      res.json({"data": data, "recordsTotal": count, "recordsFiltered": count});
+    } else {
+      res.json(data);
+    }
+  });
 });
 
 function get_connection_and_block_counts(get_data, cb) {
-  // check if the connection and block counts should be returned
   if (get_data) {
     lib.get_connectioncount(function(connections) {
       lib.get_blockcount(function(blockcount) {
@@ -775,10 +850,15 @@ function get_connection_and_block_counts(get_data, cb) {
 }
 
 app.use('/ext/getsummary', function(req, res) {
-  const isInternal = (req.headers['x-requested-with'] != null && req.headers['x-requested-with'].toLowerCase() == 'xmlhttprequest' && req.headers.referer != null && req.headers.accept.indexOf('text/javascript') > -1 && req.headers.accept.indexOf('application/json') > -1);
+  const split = req.path.split('/').filter(function(v) { return v; });
+  const isInternal = (split.length > 0 && split[0] == 'internal');
+  const apiEnabled = (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getsummary.enabled == true);
 
-  // check if the getsummary api is enabled or else check the headers to see if it matches an internal ajax request from the explorer itself (TODO: come up with a more secure method of whitelisting ajax calls from the explorer)
-  if ((settings.api_page.enabled == true && settings.api_page.public_apis.ext.getsummary.enabled == true) || isInternal) {
+  // Public /ext/getsummary strictly requires api_page + getsummary enabled.
+  // /ext/getsummary/internal is intentionally public (no user sessions in eIquidus)
+  // because it feeds the header panels and footer displayed on every explorer page,
+  // matching the documented settings.json.template contract.
+  if (apiEnabled || isInternal) {
     // check if this is a footer-only method that should only return the connection count and block count
     if (req.headers['footer-only'] != null && req.headers['footer-only'] == 'true') {
       // only return the connection count and block count
@@ -858,56 +938,57 @@ app.use('/ext/getsummary', function(req, res) {
       });
     }
   } else
-    res.end(settings.localization.method_disabled);
+    res.status(403).end(settings.localization.method_disabled);
 });
 
 app.use('/ext/getnetworkpeers', function(req, res) {
-  // check if the getnetworkpeers api is enabled or else check the headers to see if it matches an internal ajax request from the explorer itself (TODO: come up with a more secure method of whitelisting ajax calls from the explorer)
-  if ((settings.api_page.enabled == true && settings.api_page.public_apis.ext.getnetworkpeers.enabled == true) || (req.headers['x-requested-with'] != null && req.headers['x-requested-with'].toLowerCase() == 'xmlhttprequest' && req.headers.referer != null && req.headers.accept.indexOf('text/javascript') > -1 && req.headers.accept.indexOf('application/json') > -1)) {
-    // split url suffix by forward slash and remove blank entries
-    const split = req.url.split('/').filter(function(v) { return v; });
-    let internal = false;
+  const apiEnabled = (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getnetworkpeers.enabled == true);
+  const pageEnabled = (settings.network_page.enabled == true);
+  const split = req.path.split('/').filter(function(v) { return v; });
+  const wantPageFormat = (split.length > 0 && split[0] == 'internal');
 
-    // check if this is an internal request
-    if (split.length > 0 && split[0] == 'internal')
-      internal = true;
+  if (wantPageFormat) {
+    if (!pageEnabled) {
+      res.status(403).end(settings.localization.method_disabled);
+      return;
+    }
+  } else if (!apiEnabled) {
+    res.status(403).end(settings.localization.method_disabled);
+    return;
+  }
 
-    // get list of peers
-    db.get_peers(!internal, function(connection_peers, addnode_peers, onetry_peers) {
-      // return peer data
-      if (internal)
-        res.json({'connection_peers': connection_peers, 'addnode_peers': addnode_peers, 'onetry_peers': onetry_peers});
-      else {
-        // remove ipv6 and table_type fields before outputting the api data
-        connection_peers.forEach(function (peer) {
-          delete peer.ipv6;
-          delete peer.table_type;
-        });
-
-        res.json(connection_peers);
-      }
-    });
-  } else
-    res.end(settings.localization.method_disabled);
+  db.get_peers(!wantPageFormat, function(connection_peers, addnode_peers, onetry_peers) {
+    if (wantPageFormat) {
+      res.json({
+        connection_peers: settings.network_page.connections_table.enabled ? connection_peers : [],
+        addnode_peers: settings.network_page.addnodes_table.enabled ? addnode_peers : [],
+        onetry_peers: settings.network_page.onetry_table.enabled ? onetry_peers : []
+      });
+    } else {
+      connection_peers.forEach(function (peer) {
+        delete peer.ipv6;
+        delete peer.table_type;
+      });
+      res.json(connection_peers);
+    }
+  });
 });
 
 // get the list of masternodes from local collection
 app.use('/ext/getmasternodelist', function(req, res) {
-  // check if the getmasternodelist api is enabled or else check the headers to see if it matches an internal ajax request from the explorer itself (TODO: come up with a more secure method of whitelisting ajax calls from the explorer)
-  if ((settings.api_page.enabled == true && settings.api_page.public_apis.ext.getmasternodelist.enabled == true) || (req.headers['x-requested-with'] != null && req.headers['x-requested-with'].toLowerCase() == 'xmlhttprequest' && req.headers.referer != null && req.headers.accept.indexOf('text/javascript') > -1 && req.headers.accept.indexOf('application/json') > -1)) {
-    // get the masternode list from local collection
+  const apiEnabled = (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getmasternodelist.enabled == true);
+  const pageEnabled = (settings.masternodes_page.enabled == true);
+
+  if (apiEnabled || pageEnabled) {
     db.get_masternodes(function(masternodes) {
-      // loop through masternode list and remove the mongo _id and __v keys
-      for (i = 0; i < masternodes.length; i++) {
+      for (let i = 0; i < masternodes.length; i++) {
         delete masternodes[i]['_doc']['_id'];
         delete masternodes[i]['_doc']['__v'];
       }
-
-      // return masternode list
       res.send(masternodes);
     });
   } else
-    res.end(settings.localization.method_disabled);
+    res.status(403).end(settings.localization.method_disabled);
 });
 
 // returns a list of masternode reward txs for a single masternode address from a specific block height
@@ -954,58 +1035,49 @@ app.use('/ext/getmasternoderewardstotal/:hash/:since', function(req, res) {
 
 // get the list of orphans from local collection
 app.use('/ext/getorphanlist/:start/:length', function(req, res) {
-  // check the headers to see if it matches an internal ajax request from the explorer itself (TODO: come up with a more secure method of whitelisting ajax calls from the explorer)
-  if (req.headers['x-requested-with'] != null && req.headers['x-requested-with'].toLowerCase() == 'xmlhttprequest' && req.headers.referer != null && req.headers.accept.indexOf('text/javascript') > -1 && req.headers.accept.indexOf('application/json') > -1) {
-    // fix parameters
-    if (typeof req.params.start === 'undefined' || isNaN(req.params.start) || req.params.start < 0)
-      req.params.start = 0;
-    if (typeof req.params.length === 'undefined' || isNaN(req.params.length))
-      req.params.length = 10;
+  if (settings.orphans_page.enabled == true) {
+    const parsedStart = parseInt(req.params.start, 10);
+    const safeStart = (!Number.isFinite(parsedStart) || parsedStart < 0) ? 0 : parsedStart;
+    const parsedLength = parseInt(req.params.length, 10);
+    const safeLength = (!Number.isFinite(parsedLength) || parsedLength < 1) ? 10 : Math.min(parsedLength, 100);
 
-    // get the orphan list from local collection
-    db.get_orphans(req.params.start, req.params.length, function(orphans, count) {
+    db.get_orphans(safeStart, safeLength, function(orphans, count) {
       var data = [];
 
-      for (i = 0; i < orphans.length; i++) {
-        var row = [];
-
-        row.push(orphans[i].blockindex);
-        row.push(orphans[i].orphan_blockhash);
-        row.push(orphans[i].good_blockhash);
-        row.push(orphans[i].prev_blockhash);
-        row.push(orphans[i].next_blockhash);
-
-        data.push(row);
+      for (let i = 0; i < orphans.length; i++) {
+        data.push([
+          orphans[i].blockindex,
+          orphans[i].orphan_blockhash,
+          orphans[i].good_blockhash,
+          orphans[i].prev_blockhash,
+          orphans[i].next_blockhash
+        ]);
       }
 
-      // display data formatted for internal datatable
       res.json({"data": data, "recordsTotal": count, "recordsFiltered": count});
     });
   } else
-    res.end(settings.localization.method_disabled);
+    res.status(403).end(settings.localization.method_disabled);
 });
 
 // get the last updated date for a particular section
 app.use('/ext/getlastupdated/:section', function(req, res) {
-  // check the headers to see if it matches an internal ajax request from the explorer itself (TODO: come up with a more secure method of whitelisting ajax calls from the explorer)
-  if (req.headers['x-requested-with'] != null && req.headers['x-requested-with'].toLowerCase() == 'xmlhttprequest' && req.headers.referer != null && req.headers.accept.indexOf('text/javascript') > -1 && req.headers.accept.indexOf('application/json') > -1) {
-    // fix parameters
-    if (req.params.section == null)
-      req.params.section = '';
+  const section = (req.params.section == null ? '' : String(req.params.section).toLowerCase());
 
-    switch (req.params.section.toLowerCase()) {
-      case 'blockchain':
-      case 'movement':
-        // lookup last updated date
-        db.get_stats(settings.coin.name, function (stats) {
-          res.json({'last_updated_date': stats.blockchain_last_updated});
-        });
-        break;
-      default:
-        res.send({error: 'Cannot find last updated date'});
-    }
-  } else
-    res.end(settings.localization.method_disabled);
+  switch (section) {
+    case 'blockchain':
+    case 'movement':
+      if (section === 'movement' && settings.movement_page.enabled !== true) {
+        res.status(403).end(settings.localization.method_disabled);
+        return;
+      }
+      db.get_stats(settings.coin.name, function (stats) {
+        res.json({'last_updated_date': (stats && stats.blockchain_last_updated != null ? stats.blockchain_last_updated : 0)});
+      });
+      break;
+    default:
+      res.status(400).json({error: 'Cannot find last updated date'});
+  }
 });
 
 app.use('/ext/getnetworkchartdata', function(req, res) {
@@ -1018,13 +1090,19 @@ app.use('/ext/getnetworkchartdata', function(req, res) {
 });
 
 app.use('/system/restartexplorer', function(req, res, next) {
-  // check to ensure this special cmd is only executed by the local server
-  if (req._remoteAddress != null && req._remoteAddress.indexOf('127.0.0.1') > -1) {
-    // send a msg to the cluster process telling it to restart
+  const configuredToken = (settings.webserver && typeof settings.webserver.restart_token === 'string') ? settings.webserver.restart_token : '';
+  const providedToken = (typeof req.headers['x-restart-token'] === 'string') ? req.headers['x-restart-token'] : '';
+  const remoteAddr = (req.socket && typeof req.socket.remoteAddress === 'string') ? req.socket.remoteAddress : '';
+  const isLoopback = (remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1');
+
+  if (configuredToken.length > 0 && isLoopback && security.timingSafeEqualStr(configuredToken, providedToken)) {
+    if (typeof process.send !== 'function') {
+      res.status(501).json({ error: 'Cluster restart IPC is unavailable in standalone mode' });
+      return;
+    }
     process.send('restart');
     res.end();
   } else {
-    // show the error page
     var err = new Error(settings.localization.error_not_found);
     err.status = 404;
     next(err);
@@ -1037,7 +1115,7 @@ var market_count = 0;
 // check if markets are enabled
 if (settings.markets_page.enabled == true) {
   // dynamically populate market data
-  Object.keys(settings.markets_page.exchanges).forEach(function (key, index, map) {
+  Object.keys(settings.markets_page.exchanges).forEach(function (key) {
     // check if market is enabled via settings
     if (settings.markets_page.exchanges[key].enabled == true) {
       // check if market is installed/supported
@@ -1045,7 +1123,14 @@ if (settings.markets_page.enabled == true) {
         // load market file
         var exMarket = require('./lib/markets/' + key);
         // save market_name and market_logo from market file to settings
-        eval('market_data.push({id: "' + key + '", name: "' + (exMarket.market_name == null ? '' : exMarket.market_name) + '", alt_name: "' + (exMarket.market_name_alt == null ? '' : exMarket.market_name_alt) + '", logo: "' + (exMarket.market_logo == null ? '' : exMarket.market_logo) + '", alt_logo: "' + (exMarket.market_logo_alt == null ? '' : exMarket.market_logo_alt) + '", trading_pairs: []});');
+        market_data.push({
+          id: key,
+          name: (exMarket.market_name == null ? '' : exMarket.market_name),
+          alt_name: (exMarket.market_name_alt == null ? '' : exMarket.market_name_alt),
+          logo: (exMarket.market_logo == null ? '' : exMarket.market_logo),
+          alt_logo: (exMarket.market_logo_alt == null ? '' : exMarket.market_logo_alt),
+          trading_pairs: []
+        });
         // loop through all trading pairs for this market
         for (var i = 0; i < settings.markets_page.exchanges[key].trading_pairs.length; i++) {
           var isAlt = false;
