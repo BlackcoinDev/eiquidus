@@ -63,6 +63,7 @@ Table of Contents
   - [Prerequisites](#prerequisites)
   - [Manually Link TLS/SSL Certificates to the Explorer](#manually-link-tlsssl-certificates-to-the-explorer)
   - [Use Nginx as a Reverse Proxy](#use-nginx-as-a-reverse-proxy)
+  - [Use HAProxy with TLS Offloading (Separate Host)](#use-haproxy-with-tls-offloading-separate-host)
 - [CORS Support](#cors-support)
   - [What is CORS?](#what-is-cors)
   - [How to Benefit From Using CORS?](#how-to-benefit-from-using-cors)
@@ -820,6 +821,55 @@ sudo certbot --nginx
 Certbot will ask a few simple questions and generate the necessary TLS/SSL certificate files for your domain and link them to Nginx. It will also install the necessary files to automatically renew the certificates when they are about to expire, so you shouldn't need to do anything special to keep them up to date.
 
 3. If all went well, you should now be able to start up the explorer and browse to it using a secure https connection like [https://example.com](https://example.com).
+
+#### Use HAProxy with TLS Offloading (Separate Host)
+
+HAProxy can terminate TLS/SSL and forward plain HTTP to eIquidus running on a different machine. In this setup, eIquidus does not need to manage certificates, and TLS should remain disabled in its settings.
+
+1. Configure HAProxy to forward the original client IP and protocol. Replace `explorer.example.com`, the certificate path, and the backend address/port with your own values:
+
+```
+frontend explorer_https
+    bind *:443 ssl crt /etc/haproxy/certs/explorer.example.com.pem
+    http-request set-header X-Forwarded-For %[src]
+    http-request set-header X-Forwarded-Proto https if { ssl_fc }
+    default_backend explorer_app
+
+backend explorer_app
+    server eiquidus 192.0.2.10:3001 check
+```
+
+`option forwardfor` can be used instead of setting `X-Forwarded-For` manually, but `http-request set-header X-Forwarded-For %[src]` overwrites any client-supplied value and is therefore safer. With `option forwardfor`, make sure HAProxy appends the real client address as the right-most entry and does not preserve an untrusted client-supplied value there.
+
+2. Keep TLS disabled in eIquidus and configure `trust_proxy` to trust only the HAProxy backend source address. Replace `192.0.2.20` with the source IP HAProxy uses when connecting to the app host (this may not be HAProxy's public IP):
+
+```
+  "webserver": {
+    "port": 3001,
+    "tls": {
+      "enabled": false,
+      "always_redirect": false,
+      "allowed_hosts": []
+    },
+    "restart_token": "",
+    "trust_proxy": "192.0.2.20",
+    "rate_limit": {
+      "enabled": true,
+      "window_ms": 60000,
+      "max_requests": 120
+    }
+  },
+```
+
+`trust_proxy` accepts a single proxy address, a tight CIDR subnet, or a comma-separated list when there are multiple HAProxy instances, for example `"10.0.0.5, 10.0.0.6"` or `"10.0.0.0/24"`. Use `"loopback"` only when the reverse proxy runs on the same host as eIquidus. Never set `trust_proxy` to `true`, as that would allow any client to spoof forwarded headers.
+
+With `trust_proxy` configured, Express derives `req.ip` from `X-Forwarded-For` (so per-client rate limiting works) and uses `X-Forwarded-Proto` to determine `req.secure`. Because HAProxy terminates TLS, leave `webserver.tls.enabled` and `webserver.tls.always_redirect` set to `false` and leave `webserver.tls.allowed_hosts` empty. `allowed_hosts` is only used by eIquidus's own HTTP-to-HTTPS redirect when application-level TLS is enabled.
+
+3. Restrict the application port with a firewall so that only the HAProxy host (and any required local administration addresses) can connect to it. If clients can reach the eIquidus port directly, they can bypass HAProxy, TLS, and its header sanitization.
+
+4. Leave `webserver.restart_token` empty unless you run `scripts/update_explorer.js` or another restart client locally on the eIquidus host. The `/system/restartexplorer` endpoint only accepts loopback connections and requires cluster mode, so it cannot be called from the HAProxy host.
+
+5. Rate limits configured by `webserver.rate_limit` are kept in memory per Node worker. In a cluster with multiple workers, the effective limit per client is approximately `max_requests` multiplied by the number of workers unless you also enforce a limit in HAProxy.
 
 ### CORS Support
 

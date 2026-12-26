@@ -63,8 +63,11 @@
     // restart_token: Optional secret token required via the X-Restart-Token header to invoke /system/restartexplorer from loopback
     //                Leave blank to disable /system/restartexplorer completely
     "restart_token": "",
-    // trust_proxy: Express 'trust proxy' setting used when deriving req.ip for rate limiting behind a reverse proxy
-    //              Default false prevents X-Forwarded-For spoofing. Set to 'loopback' or hop count (e.g. 1) behind Nginx/Caddy
+    // trust_proxy: Express 'trust proxy' setting used when deriving req.ip for rate limiting and req.secure behind a reverse proxy
+    //              Default false prevents X-Forwarded-For spoofing. Set to 'loopback' for a local reverse proxy, or to the
+    //              proxy's backend source IP / tight CIDR subnet when it runs on another host (e.g. '10.0.0.5' or '10.0.0.0/24';
+    //              comma-separated for multiple proxies), such as behind Nginx, Caddy, or HAProxy. Never set to true.
+    //              Ensure the reverse proxy sets X-Forwarded-For (overwriting client-supplied values) and X-Forwarded-Proto.
     "trust_proxy": false,
     // rate_limit: In-memory per-worker sliding-window rate limiter for /api/* and expensive /ext/* endpoints
     //             NOTE: Effective cluster limit is (max_requests * number_of_workers) unless enforced at a reverse proxy
