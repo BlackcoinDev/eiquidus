@@ -940,8 +940,8 @@ app.use('/ext/getsummary', function(req, res) {
         res.send(cachedSummary);
         return;
       }
-      // get the connection and block counts only if this is NOT an internal call
-      get_connection_and_block_counts(!isInternal, function(connections, blockcount) {
+      // Always include connection and block counts so panel pages can update the footer in a single poll
+      get_connection_and_block_counts(true, function(connections, blockcount) {
         lib.get_hashrate(function(hashrate) {
           db.get_stats(settings.coin.name, function (stats) {
             lib.get_masternodecount(function(masternodestotal) {

@@ -366,6 +366,8 @@ describe('Phase 2 HTTP, RPC, rate limiter, and crash fixes', function() {
       const origStats = db.get_stats;
       const origMn = explorer.get_masternodecount;
       const origDiff = explorer.get_difficulty;
+      const origConn = explorer.get_connectioncount;
+      const origBlock = explorer.get_blockcount;
       try {
         const statsDoc = new Stats({
           coin: settings.coin.name,
@@ -379,6 +381,8 @@ describe('Phase 2 HTTP, RPC, rate limiter, and crash fixes', function() {
         db.get_stats = (coin, cb) => cb(statsDoc);
         explorer.get_masternodecount = (cb) => cb(null);
         explorer.get_difficulty = (cb) => cb(3.25);
+        explorer.get_connectioncount = (cb) => cb(12);
+        explorer.get_blockcount = (cb) => cb(500);
         if (typeof app._clearResponseCaches === 'function')
           app._clearResponseCaches();
 
@@ -388,11 +392,15 @@ describe('Phase 2 HTTP, RPC, rate limiter, and crash fixes', function() {
         expect(res.body.lastUSDPrice).toEqual('0.05');
         expect(res.body.usdMarketcap).toEqual('50.025');
         expect(res.body.marketcap).toEqual('0.02001');
+        expect(res.body.connections).toEqual(12);
+        expect(res.body.blockcount).toEqual(500);
       } finally {
         explorer.get_hashrate = origHashrate;
         db.get_stats = origStats;
         explorer.get_masternodecount = origMn;
         explorer.get_difficulty = origDiff;
+        explorer.get_connectioncount = origConn;
+        explorer.get_blockcount = origBlock;
       }
     });
 
@@ -426,11 +434,15 @@ describe('Phase 2 HTTP, RPC, rate limiter, and crash fixes', function() {
       const origStats = db.get_stats;
       const origMn = explorer.get_masternodecount;
       const origDiff = explorer.get_difficulty;
+      const origConn = explorer.get_connectioncount;
+      const origBlock = explorer.get_blockcount;
       try {
         explorer.get_hashrate = (cb) => cb('-');
         db.get_stats = (coin, cb) => cb(null);
         explorer.get_masternodecount = (cb) => cb(null);
         explorer.get_difficulty = (cb) => cb({ 'proof-of-stake': 12.345 });
+        explorer.get_connectioncount = (cb) => cb(5);
+        explorer.get_blockcount = (cb) => cb(123);
         if (typeof app._clearResponseCaches === 'function')
           app._clearResponseCaches();
 
@@ -439,11 +451,15 @@ describe('Phase 2 HTTP, RPC, rate limiter, and crash fixes', function() {
         expect(res.body.hashrate).toEqual('0.00');
         expect(res.body.supply).toEqual('0');
         expect(res.body.marketcap).toEqual('0.00');
+        expect(res.body.connections).toEqual(5);
+        expect(res.body.blockcount).toEqual(123);
       } finally {
         explorer.get_hashrate = origHashrate;
         db.get_stats = origStats;
         explorer.get_masternodecount = origMn;
         explorer.get_difficulty = origDiff;
+        explorer.get_connectioncount = origConn;
+        explorer.get_blockcount = origBlock;
       }
     });
 

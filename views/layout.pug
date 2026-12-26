@@ -22,6 +22,18 @@ html(lang='en')
     link(rel='stylesheet', href='https://cdnjs.cloudflare.com/ajax/libs/overlayscrollbars/2.3.2/styles/overlayscrollbars.min.css')
     link(rel='stylesheet', href='/css/style.min.css' + (styleHash == null ? '' : '?h=' + styleHash))
     link(rel='stylesheet', href='/css/custom.min.css' + (customHash == null ? '' : '?h=' + customHash))
+    style.
+      @keyframes eiquidus-spin-y {
+        0% { transform: rotateY(0deg); }
+        57.14% { transform: rotateY(360deg); }
+        100% { transform: rotateY(360deg); }
+      }
+      .header-img-rotating {
+        animation: eiquidus-spin-y 3.5s ease-in-out 0.1s infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .header-img-rotating { animation: none; }
+      }
     script(type='text/javascript', src='https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js', integrity='sha512-v2CJ7UaYy4JwqLDIrZUI/4hqeoQieOmAZNXBeQyjo21dadnwR+8ZaIJVT8EE2iyI61OV8e6M8PP2/4hpQINQ/g==', crossorigin='anonymous', referrerpolicy='no-referrer')
     script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js', integrity='sha384-ka7Sk0Gln4gmtz2MlQnikT1wXgYsOg+OMhuP+IlRH9sENBO0LRn5q+8nbTov4+1p', crossorigin='anonymous')
     script(type='text/javascript', src='/js/custom.js')
@@ -255,29 +267,32 @@ html(lang='en')
           $($.fn.dataTable.tables(true)).DataTable().columns.adjust();
         }, 2);
       }
+      function debounce(fn, waitMs) {
+        let timer = null;
+        return function() {
+          const ctx = this;
+          const args = arguments;
+          if (timer !== null)
+            clearTimeout(timer);
+          timer = setTimeout(function() {
+            timer = null;
+            fn.apply(ctx, args);
+          }, waitMs);
+        };
+      }
       function rotateElement(elementSelector) {
         const element = $(elementSelector);
-
-        if (element.length > 0) {
-          $({ deg: 0 }).animate({ deg: 360 }, {
-            duration: 2000,
-            step: function(deg) {
-              element.css({
-                transform: 'rotateY(' + deg + 'deg)'
-              });
-            },
-            done: function() {
-              setTimeout(function() {
-                rotateElement(elementSelector);
-              }, 1500);
-            }
-          });
-        }
+        if (element.length > 0)
+          element.addClass('header-img-rotating');
       }
       function startRotateElement(elementSelector) {
-        setTimeout(function() {
-          rotateElement(elementSelector);
-        }, 100);
+        rotateElement(elementSelector);
+      }
+      function update_footer_counts(json) {
+        if (!json || typeof json !== 'object')
+          return;
+        $("#lblConnections").text((json.connections != null ? json.connections : '-') + ' connections');
+        $("#lblBlockcount").text((json.blockcount != null ? json.blockcount : '-') + ' blocks');
       }
       function update_block_and_connection_stats() {
         const summary_headers = {
@@ -286,9 +301,14 @@ html(lang='en')
         };
 
         $.ajax({url: '/ext/getsummary/internal', headers: summary_headers, cache: false, success: function(json) {
-          $("#lblConnections").text(json.connections + ' connections');
-          $("#lblBlockcount").text(json.blockcount + ' blocks');
+          update_footer_counts(json);
         }});
+      }
+      function refresh_summary_stats() {
+        if (typeof update_stats === 'function')
+          update_stats();
+        else
+          update_block_and_connection_stats();
       }
       $(document).on('click', 'button.btn-close', function (e) {
         e.preventDefault();
@@ -302,12 +322,12 @@ html(lang='en')
         if ($().tooltip)
           $('#search-header-span').tooltip('hide');
       });
-      $(window).resize(function () {
+      $(window).resize(debounce(function () {
         if (isDocumentReady) {
           fixDataTableColumns();
           fixFooterHeightAndPosition();
         }
-      });
+      }, 100));
       $(document).ready(function() {
         if ('#{active}' != '')
           $('##{active} > a.nav-link').addClass('active');
@@ -319,11 +339,17 @@ html(lang='en')
           fixFooterHeightAndPosition();
         });
 
+        // Single deduplicated 60s summary poll; pauses while the tab is hidden
         setInterval(function() {
-          update_block_and_connection_stats();
+          if (!document.hidden)
+            refresh_summary_stats();
         }, 60000);
+        document.addEventListener('visibilitychange', function() {
+          if (!document.hidden && isDocumentReady)
+            refresh_summary_stats();
+        });
 
-        update_block_and_connection_stats();
+        refresh_summary_stats();
         fixFooterHeightAndPosition();
         enableTooltips();
         isDocumentReady = true;
@@ -483,6 +509,8 @@ html(lang='en')
 
             renderSplitDecimal("#lastUSDPrice", json.lastUSDPrice);
             showTopPanelData('usdpricepanel', 'usdPricePanelLoading');
+
+            update_footer_counts(json);
           }});
         }
         $(document).ready(function() {
@@ -491,12 +519,6 @@ html(lang='en')
           hideShowPanel('#{settings.panel3}', 'pnlThree');
           hideShowPanel('#{settings.panel4}', 'pnlFour');
           hideShowPanel('#{settings.panel5}', 'pnlFive');
-
-          setInterval(function() {
-            update_stats();
-          }, 60000);
-
-          update_stats();
         });
     if showNethashChart == true || showDifficultyChart == true
       script.
@@ -736,7 +758,8 @@ html(lang='en')
 
           if (setting_reload_chart_seconds > 0) {
             setInterval(function() {
-              update_network_charts();
+              if (!document.hidden)
+                update_network_charts();
             }, (setting_reload_chart_seconds * 1000));
           }
 
@@ -1203,28 +1226,64 @@ html(lang='en')
             if (showMenu)
               $('#side-nav-bar li.nav-item > a.nav-link > span:last-child').show();
 
-            // wait for the side bar to reach the desired width
-            let sideBarActivateSetIntervalID = setInterval(function() {
-              // check if the side bar has reached the full width or menu has been activated before finish
-              if (
-                (showMenu && Math.round($('div#side-nav-bar').outerWidth()) >= 224) ||
-                (!showMenu && Math.round($('div#side-nav-bar').outerWidth()) <= 68) ||
-                (showMenu != $('div#side-nav-bar').hasClass('show-menu'))
-              ) {
-                // stop setInterval from running again
-                clearInterval(sideBarActivateSetIntervalID);
+            // wait for the sidebar CSS transition to finish (with safety timeout fallback)
+            const $sideBar = $('div#side-nav-bar');
+            const sideBarEl = $sideBar[0];
+            let finished = false;
+            let safetyTimer = null;
 
-                $('div#side-nav-bar').toggleClass('activating');
+            function finalizeSideBarToggle(e) {
+              if (e && e.target !== sideBarEl)
+                return;
+              if (e && e.propertyName && e.propertyName !== 'width')
+                return;
+              if (finished)
+                return;
+              finished = true;
+              if (safetyTimer !== null)
+                clearTimeout(safetyTimer);
+              $sideBar.off('transitionend.sidebarToggle');
+              $sideBar.toggleClass('activating');
 
-                if (!showMenu)
-                  $('#side-nav-bar li.nav-item > a.nav-link > span:last-child').hide();
+              if (!showMenu)
+                $('#side-nav-bar li.nav-item > a.nav-link > span:last-child').hide();
 
-                $('nav.side-nav').css('overflow', 'visible');
+              $('nav.side-nav').css('overflow', 'visible');
 
-                // programatically call the resize event
-                $(window).trigger('resize');
+              // programatically call the resize event
+              $(window).trigger('resize');
+            }
+
+            function getTransitionMs(el) {
+              if (!el || typeof window.getComputedStyle !== 'function')
+                return 500;
+              const style = window.getComputedStyle(el);
+              const parseTimes = (val) => String(val || '').split(',').map((part) => {
+                const s = part.trim();
+                const num = parseFloat(s);
+                if (!Number.isFinite(num) || num < 0)
+                  return 0;
+                return s.endsWith('ms') ? num : num * 1000;
+              });
+              const durations = parseTimes(style.transitionDuration);
+              const delays = parseTimes(style.transitionDelay);
+              const maxLen = Math.max(durations.length, delays.length);
+              let maxTotal = 0;
+              for (let i = 0; i < maxLen; i++) {
+                const total = (durations[i % durations.length] || 0) + (delays[i % delays.length] || 0);
+                if (total > maxTotal)
+                  maxTotal = total;
               }
-            }, 1);
+              return maxTotal;
+            }
+
+            const transitionMs = getTransitionMs(sideBarEl);
+            if (transitionMs <= 0) {
+              finalizeSideBarToggle();
+            } else {
+              $sideBar.on('transitionend.sidebarToggle', finalizeSideBarToggle);
+              safetyTimer = setTimeout(finalizeSideBarToggle, transitionMs + 150);
+            }
           }
         }
         function resetSideBarWidth() {
@@ -1245,10 +1304,10 @@ html(lang='en')
           if ($().tooltip)
             $('li#sidebar-offcanvas-close > a.nav-link').tooltip('hide');
         });
-        $(window).resize(function () {
+        $(window).resize(debounce(function () {
           fixSidebar();
           positionSidebarSearch();
-        });
+        }, 100));
         $(window).on('load', function() {
           fixSidebar();
           positionSidebarSearch();
@@ -1281,12 +1340,12 @@ html(lang='en')
             bootstrap.Dropdown.getOrCreateInstance($('li#markets > a.dropdown-toggle')).hide();
           }
         }
-        $(window).resize(function () {
+        $(window).resize(debounce(function () {
           if ($(window).outerWidth() < 992)
             hideMarketDropdown();
 
           fixTopMenuCollapse(true);
-        });
+        }, 100));
         $(document).ready(function() {
           $('#navbar-collapse').on('show.bs.collapse', function (e) {
             topMenuExpanded = true;
