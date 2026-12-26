@@ -16,22 +16,19 @@ function exit(mongoose, exitCode) {
 
   // check if mongo was connected
   if (mongoose != null) {
+    const disconnectAndFinish = function(code) {
+      Promise.resolve(mongoose.disconnect())
+        .then(() => finishExit(db, code))
+        .catch(() => finishExit(db, code));
+    };
     // check if this is a clean exit
     if (exitCode == 0) {
       // initialize the database
       db.initialize_data_startup(function(initErr) {
-        // disconnect mongo connection
-        mongoose.disconnect();
-
-        // finish exit cleanup
-        finishExit(db, initErr ? 1 : exitCode);
+        disconnectAndFinish(initErr ? 1 : exitCode);
       });
     } else {
-      // disconnect mongo connection
-      mongoose.disconnect();
-
-      // finish exit cleanup
-      finishExit(db, exitCode);
+      disconnectAndFinish(exitCode);
     }
   } else {
     // finish exit cleanup
@@ -272,8 +269,9 @@ function verify_collection_exists(mongoose, cb) {
           // collection exists
           return cb(false);
         } else {
-          // collection not found
-          return cb(true);
+          // allow restoring dropped or missing collections from backup
+          console.log(`Note: Collection "${singleCollection}" does not currently exist; proceeding to restore from backup.`);
+          return cb(false);
         }
       }).catch((err) => {
         console.log(err);
@@ -283,7 +281,7 @@ function verify_collection_exists(mongoose, cb) {
       return cb(false);
   }).catch((err) => {
     console.log('Error: Unable to connect to database: %s', err);
-    exit(999);
+    exit(null, 1);
     return cb(true);
   });
 }

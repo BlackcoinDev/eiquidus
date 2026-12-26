@@ -64,18 +64,20 @@ function usage() {
   process.exit(100);
 }
 
-// exit function used to cleanup before finishing script
+// exit function used to cleanup before finishing script (awaits mongoose.disconnect)
 function exit(exitCode) {
-  // always disconnect mongo connection
-  mongoose.disconnect();
+  function finish() {
+    if (!lockCreated || lib.remove_lock(database) == true) {
+      process.exit(exitCode);
+    } else {
+      process.exit(1);
+    }
+  }
 
-  // only remove sync lock if it was created in this session
-  if (!lockCreated || lib.remove_lock(database) == true) {
-    // clean exit with previous exit code
-    process.exit(exitCode);
+  if (mongoose.connection && mongoose.connection.readyState !== 0) {
+    mongoose.disconnect().then(finish).catch(() => finish());
   } else {
-    // error removing lock
-    process.exit(1);
+    finish();
   }
 }
 
@@ -735,15 +737,14 @@ function get_market_price(market_array) {
 }
 
 function finish_market_sync() {
-  // update markets_last_updated value
+  if (stopSync) {
+    console.log('Market sync was stopped prematurely');
+    return exit(1);
+  }
+  // update markets_last_updated value only when the sync finished cleanly
   db.update_last_updated_stats(settings.coin.name, { markets_last_updated: Math.floor(new Date() / 1000) }, function() {
-    // check if the script stopped prematurely
-    if (stopSync)
-      console.log('Market sync was stopped prematurely');
-    else
-      console.log('Market sync complete');
-
-    exit(stopSync ? 1 : 0);
+    console.log('Market sync complete');
+    exit(0);
   });
 }
 
@@ -1757,35 +1758,34 @@ if (lib.is_locked([database]) == false) {
           }
         });
       } else if (database == 'peers') {
-        // get peer data from the getpeerinfo wallet cmd
         lib.get_peerinfo(function(body) {
-          // check if data was returned
-          if (body != null) {
+          if (Array.isArray(body) && body.length > 0) {
+            const net = require('net');
+            const rateLimitLib = require('../lib/ratelimit');
+            // Hoist RateLimit outside per-peer loop so rate limiting actually applies across peers
+            const peerRateLimit = new rateLimitLib.RateLimit(1, settings.sync.rate_limit.peer_sync_rate_limit, false);
             let peerList = [];
 
-            // start an async loop to process the peer data
             async.timesSeries(body.length, function(i, loop) {
-              let address = body[i].addr;
+              const rawAddr = body[i] && typeof body[i].addr === 'string' ? body[i].addr : '';
+              if (!rawAddr) {
+                console.log('Skip peer with missing addr [%s/%s]', (i + 1).toString(), body.length.toString());
+                return loop(stopSync ? {} : null);
+              }
+              let address = rawAddr;
               let port = null;
 
-              // check if the port number is included in the peer address data
               if (occurrences(address, ':') == 1 || occurrences(address, ']:') == 1) {
-                // separate the port # from the IP address
                 address = address.substring(0, address.lastIndexOf(':')).replace('[', '').replace(']', '');
-                port = body[i].addr.substring(body[i].addr.lastIndexOf(':') + 1);
+                port = rawAddr.substring(rawAddr.lastIndexOf(':') + 1);
               }
-
-              // check if this an IPv6 address
-              if (address.indexOf(']') > -1) {
-                // remove [] characters from IPv6 addresses
+              if (address.indexOf(']') > -1)
                 address = address.replace('[', '').replace(']', '');
-              }
 
-              // try to find this peer in the local database from the last peer sync
+              const isIpv6 = net.isIPv6(address);
+
               db.find_peer(address, port, function(peer) {
-                // check if the peer was found in the local database
                 if (peer) {
-                  // process the existing peer to refresh the data
                   const newPeers = peerUtils.processPeerObject(peerList, {
                     address: address,
                     port: port,
@@ -1793,101 +1793,64 @@ if (lib.is_locked([database]) == false) {
                     version: peer.version,
                     country: peer.country,
                     country_code: peer.country_code,
-                    ipv6: (address && address.length > 15)
+                    ipv6: isIpv6
                   }, settings.network_page);
 
-                  // check if any peers should be saved
                   if (newPeers != null && newPeers.length > 0) {
-                    // add peers to peer array
                     peerList = peerList.concat(newPeers);
                     console.log('Update existing peer %s%s [%s/%s]', address, (port == null || port == '' ? '' : ':' + port.toString()), (i + 1).toString(), body.length.toString());
                   } else
                     console.log('Skip peer %s%s [%s/%s]', address, (port == null || port == '' ? '' : ':' + port.toString()), (i + 1).toString(), body.length.toString());
 
-                  // check if the script is stopping
-                  if (stopSync) {
-                    // stop the loop
-                    loop({});
-                  } else {
-                    // move to next peer
-                    loop();
-                  }
-                } else {
-                  // this peer does not exist in the local database from last peer sync
-                  // process the peer object
-                  const newPeers = peerUtils.processPeerObject(peerList, {
-                    address: security.sanitizePeerString(address, 64),
-                    port: security.sanitizePeerString(port, 10),
-                    protocol: body[i].version,
-                    version: security.sanitizePeerString(body[i].subver, 128),
-                    ipv6: (address && address.length > 15)
-                  }, settings.network_page);
+                  return loop(stopSync ? {} : null);
+                }
 
-                  // check if any peers should be saved
-                  if (newPeers != null && newPeers.length > 0) {
-                    // set up the rate limit library to limit how fast external api calls are made
-                    const rateLimitLib = require('../lib/ratelimit');
-                    const rateLimit = new rateLimitLib.RateLimit(1, settings.sync.rate_limit.peer_sync_rate_limit, false);
+                const newPeers = peerUtils.processPeerObject(peerList, {
+                  address: security.sanitizePeerString(address, 64),
+                  port: security.sanitizePeerString(port, 10),
+                  protocol: body[i].version,
+                  version: security.sanitizePeerString(body[i].subver || '', 128),
+                  ipv6: isIpv6
+                }, settings.network_page);
 
-                    // wait before running the external geo location api call below
-                    rateLimit.schedule(function() {
-                      // call an external geo location api to determine which country the current peer is from
-                      lib.get_geo_location(address, function(error, geo) {
-                        // check if an error was returned
-                        if (error)
-                          console.log(error);
-                        else if (geo == null || typeof geo != 'object')
-                          console.log(`Error: geolocation api returned unexpected results for ip address ${address}`);
-                        else {
-                          // add the geolocation data to the new peer record(s)
-                          newPeers.forEach(function (newPeer) {
-                            newPeer.country = (geo.country ? geo.country : '');
-                            newPeer.country_code = (geo.countryCode ? geo.countryCode : '');
-                          });
-                        }
+                if (newPeers != null && newPeers.length > 0) {
+                  peerRateLimit.schedule(function() {
+                    lib.get_geo_location(address, function(error, geo) {
+                      if (error)
+                        console.log(error);
+                      else if (geo == null || typeof geo != 'object' || geo.status === 'fail')
+                        console.log(`Geolocation unavailable for ip address ${address}${geo && geo.message ? ': ' + geo.message : ''}`);
+                      else {
+                        newPeers.forEach(function (newPeer) {
+                          newPeer.country = (geo.country ? security.sanitizePeerString(geo.country, 64) : '');
+                          newPeer.country_code = (geo.countryCode ? security.sanitizePeerString(geo.countryCode, 8) : '');
+                        });
+                      }
 
-                        // add peers to peer array
-                        peerList = peerList.concat(newPeers);
-                        console.log('Add new peer %s%s [%s/%s]', address, (port == null || port == '' ? '' : ':' + port.toString()), (i + 1).toString(), body.length.toString());
-
-                        // check if the script is stopping
-                        if (stopSync) {
-                          // stop the loop
-                          loop({});
-                        } else {
-                          // move to next peer
-                          loop();
-                        }
-                      });
+                      peerList = peerList.concat(newPeers);
+                      console.log('Add new peer %s%s [%s/%s]', address, (port == null || port == '' ? '' : ':' + port.toString()), (i + 1).toString(), body.length.toString());
+                      loop(stopSync ? {} : null);
                     });
-                  } else {
-                    console.log('Skip peer %s%s [%s/%s]', address, (port == null || port == '' ? '' : ':' + port.toString()), (i + 1).toString(), body.length.toString());
-
-                    // check if the script is stopping
-                    if (stopSync) {
-                      // stop the loop
-                      loop({});
-                    } else {
-                      // move to next peer
-                      loop();
-                    }
-                  }
+                  });
+                } else {
+                  console.log('Skip peer %s%s [%s/%s]', address, (port == null || port == '' ? '' : ':' + port.toString()), (i + 1).toString(), body.length.toString());
+                  loop(stopSync ? {} : null);
                 }
               });
             }, function() {
-              // save the sorted list of peers to the local database
+              if (stopSync) {
+                console.log('Peer sync was stopped prematurely');
+                return exit(1);
+              }
               bulkUpsertPeers(peerList, function() {
-                // remove duplicates if necessary
                 removeDuplicatePeers(function() {
-                  // update network_last_updated value
-                  db.update_last_updated_stats(settings.coin.name, { network_last_updated: Math.floor(new Date() / 1000) }, function(cb) {
-                    // check if the script stopped prematurely
-                    if (stopSync)
-                      console.log('Peer sync was stopped prematurely');
-                    else
-                      console.log('Peer sync complete');
-
-                    exit(stopSync ? 1 : 0);
+                  if (stopSync) {
+                    console.log('Peer sync was stopped prematurely');
+                    return exit(1);
+                  }
+                  db.update_last_updated_stats(settings.coin.name, { network_last_updated: Math.floor(Date.now() / 1000) }, function() {
+                    console.log('Peer sync complete');
+                    exit(0);
                   });
                 });
               });
@@ -1903,9 +1866,7 @@ if (lib.is_locked([database]) == false) {
             let isObject = false;
             let objectKeys = null;
 
-            // check if the masternode data is an array or an object
             if (body.length == null) {
-              // process data as an object
               objectKeys = Object.keys(body);
               isObject = true;
             }
@@ -1913,29 +1874,25 @@ if (lib.is_locked([database]) == false) {
             async.timesSeries((isObject ? objectKeys : body).length, function(i, loop) {
               db.save_masternode((isObject ? body[objectKeys[i]] : body[i]), (isObject ? objectKeys[i] : null), function(success) {
                 if (success) {
-                  // check if the script is stopping
-                  if (stopSync) {
-                    // stop the loop
-                    loop({});
-                  } else {
-                    // move to next masternode
-                    loop();
-                  }
+                  loop(stopSync ? {} : null);
                 } else {
                   console.log('Error: Cannot save masternode %s.', (isObject ? (body[objectKeys[i]].payee ? body[objectKeys[i]].payee : 'UNKNOWN') : (body[i].addr ? body[i].addr : 'UNKNOWN')));
                   exit(1);
                 }
               });
             }, function() {
+              if (stopSync) {
+                console.log('Masternode sync was stopped prematurely');
+                return exit(1);
+              }
               db.remove_old_masternodes(function() {
-                db.update_last_updated_stats(settings.coin.name, { masternodes_last_updated: Math.floor(new Date() / 1000) }, function(update_success) {
-                  // check if the script stopped prematurely
-                  if (stopSync)
-                    console.log('Masternode sync was stopped prematurely');
-                  else
-                    console.log('Masternode sync complete');
-
-                  exit(stopSync ? 1 : 0);
+                if (stopSync) {
+                  console.log('Masternode sync was stopped prematurely');
+                  return exit(1);
+                }
+                db.update_last_updated_stats(settings.coin.name, { masternodes_last_updated: Math.floor(Date.now() / 1000) }, function() {
+                  console.log('Masternode sync complete');
+                  exit(0);
                 });
               });
             });
@@ -1945,121 +1902,106 @@ if (lib.is_locked([database]) == false) {
           }
         });
       } else {
-        // start market sync
-        // check if market feature is enabled or the market_price option is set to COINGECKO
         if (settings.markets_page.enabled == true || settings.markets_page.market_price == 'COINGECKO') {
           const exchanges = Object.keys(settings.markets_page.exchanges);
           let total_pairs = 0;
 
-          // loop through all exchanges to determine how many trading pairs must be updated
-          exchanges.forEach(function(key, index, map) {
-            // check if market is enabled via settings
+          exchanges.forEach(function(key) {
             if (settings.markets_page.enabled == true && settings.markets_page.exchanges[key].enabled == true) {
-              // check if market is installed/supported
               if (db.fs.existsSync('./lib/markets/' + key + '.js')) {
-                // add trading pairs to total
                 total_pairs += settings.markets_page.exchanges[key].trading_pairs.length;
-
-                // loop through all trading pairs for this market
-                for (var i = 0; i < settings.markets_page.exchanges[key].trading_pairs.length; i++) {
-                  // ensure trading pair setting is always uppercase
+                for (let i = 0; i < settings.markets_page.exchanges[key].trading_pairs.length; i++) {
                   settings.markets_page.exchanges[key].trading_pairs[i] = settings.markets_page.exchanges[key].trading_pairs[i].toUpperCase();
                 }
               }
             }
           });
 
-          // check if there are any trading pairs to update
           if (total_pairs > 0) {
-            // initialize the rate limiter to wait 2 seconds between requests to prevent abusing external apis
             const rateLimitLib = require('../lib/ratelimit');
             const rateLimit = new rateLimitLib.RateLimit(1, 2000, false);
 
             let complete = 0;
-            let market_array = [];
+            let marketPriceCalled = false;
+            const market_array = [];
 
-            // loop through and test all exchanges defined in the settings.json file
-            exchanges.forEach(function(key, index, map) {
-              // check if market is enabled via settings
+            function maybeFinishMarkets() {
+              if (!marketPriceCalled && (complete >= total_pairs || stopSync)) {
+                marketPriceCalled = true;
+                if (stopSync) {
+                  console.log('Market sync was stopped prematurely');
+                  return exit(1);
+                }
+                const finalized = market_array.map((item) => ({
+                  currency: item.currency,
+                  last_price: item.count > 0 ? item.sum.div(item.count) : new Decimal('0')
+                }));
+                get_market_price(finalized);
+              }
+            }
+
+            exchanges.forEach(function(key) {
               if (settings.markets_page.exchanges[key].enabled == true) {
-                // check if market is installed/supported
                 if (db.fs.existsSync('./lib/markets/' + key + '.js')) {
-                  // loop through all trading pairs
-                  settings.markets_page.exchanges[key].trading_pairs.forEach(function(pair_key, pair_index, pair_map) {
-                    // split the pair data
+                  settings.markets_page.exchanges[key].trading_pairs.forEach(function(pair_key) {
                     const split_pair = pair_key.split('/');
 
-                    // check if this is a valid trading pair
                     if (split_pair.length == 2) {
-                      // lookup the exchange in the market collection
-                      db.check_market(key, split_pair[0], split_pair[1], function(mkt, exists) {
-                        // check if exchange trading pair exists in the market collection
+                      db.check_market(key, split_pair[0], split_pair[1], function(_mkt, exists) {
                         if (exists) {
-                          // automatically pause for 2 seconds in between requests
                           rateLimit.schedule(function() {
-                            // update market data
+                            if (stopSync) {
+                              complete++;
+                              return maybeFinishMarkets();
+                            }
                             db.update_markets_db(key, split_pair[0], split_pair[1], function(err, last_price) {
                               if (!err) {
                                 console.log('%s[%s]: Market data updated successfully', key, pair_key);
 
-                                // only add to the market_array if market data is being averaged
-                                if (settings.markets_page.market_price == 'AVERAGE') {
-                                  // check if the currency already exists in the market array
-                                  const index = market_array.findIndex(item => item.currency.toUpperCase() == split_pair[1].toUpperCase());
-
-                                  if (index != -1) {
-                                    // update the last_price
-                                    market_array[index].last_price = market_array[index].last_price.add(last_price ?? 0).div(2);
-                                  } else {
-                                    // add new object to the array
-                                    market_array.push({currency: split_pair[1], last_price: (last_price ? new Decimal(last_price.toString()) : new Decimal('0'))});
+                                if (settings.markets_page.market_price == 'AVERAGE' && last_price != null) {
+                                  const priceDec = new Decimal(last_price.toString());
+                                  if (priceDec.isFinite() && priceDec.gt(0)) {
+                                    const idx = market_array.findIndex((item) => item.currency.toUpperCase() == split_pair[1].toUpperCase());
+                                    if (idx !== -1) {
+                                      market_array[idx].sum = market_array[idx].sum.add(priceDec);
+                                      market_array[idx].count += 1;
+                                    } else {
+                                      market_array.push({ currency: split_pair[1], sum: priceDec, count: 1 });
+                                    }
                                   }
                                 }
                               } else
                                 console.log('%s[%s] Error: %s', key, pair_key, err);
 
                               complete++;
-
-                              if (complete == total_pairs || stopSync)
-                                get_market_price(market_array);
+                              maybeFinishMarkets();
                             });
                           });
                         } else {
                           console.log('%s[%s] Error: Market not found in local database. Please restart the explorer', key, pair_key);
                           complete++;
-
-                          if (complete == total_pairs || stopSync)
-                            get_market_price(market_array);
+                          maybeFinishMarkets();
                         }
                       });
                     } else {
-                      // market pair not formatted correctly
                       console.log('%s market pair is invalid', pair_key);
                       complete++;
-
-                      if (complete == total_pairs || stopSync)
-                        get_market_price(market_array);
+                      maybeFinishMarkets();
                     }
                   });
                 } else {
-                  // market not installed
+                  // Do not increment `complete` for uninstalled exchanges because they were not included in `total_pairs`
                   console.log('%s market not installed', key);
-                  complete++;
-
-                  if (complete == total_pairs || stopSync)
-                    get_market_price(market_array);
                 }
               }
             });
           } else if (settings.markets_page.market_price == 'COINGECKO')
             get_market_price([]);
           else {
-            // no market trading pairs are enabled
             console.log('Error: No market trading pairs are enabled in settings');
             exit(1);
           }
         } else {
-          // market page is not enabled
           console.log('Error: Market feature is disabled in settings');
           exit(1);
         }

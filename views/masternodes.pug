@@ -18,12 +18,15 @@ block content
       lengthMenuOpts.push(setting_txPerPage);
     function secondsToHms(d) {
         d = Number(d);
+        if (!Number.isFinite(d) || d < 0)
+          d = 0;
         var h = Math.floor(d / 3600);
         var m = Math.floor(d % 3600 / 60);
         var s = Math.floor(d % 3600 % 60);
         var dy = Math.floor(h / 24);
-        var h = h % 24;
-        return ('0' + dy).slice(-2) + " day" + (('0' + dy).slice(-2) == 1 ? "" : "s") + " " + ('0' + h).slice(-2) + "h " + ('0' + m).slice(-2) + "m " + ('0' + s).slice(-2) + "s";
+        h = h % 24;
+        var dyStr = (dy < 10 ? '0' + dy : String(dy));
+        return dyStr + " day" + (dy === 1 ? "" : "s") + " " + ('0' + h).slice(-2) + "h " + ('0' + m).slice(-2) + "m " + ('0' + s).slice(-2) + "s";
     }
     $(document).ready(function() {
       var enabled_columns = {
@@ -146,7 +149,7 @@ block content
           $("td.addressCol", row).addClass("breakWord");
           $("td.ipAddressCol", row).addClass("breakWord");
 
-          switch (data['status'].toUpperCase()) {
+          switch (String(data['status'] || '').toUpperCase()) {
             case 'ENABLED':
               $("td.statusCol", row).addClass('table-success');
               break;
@@ -214,21 +217,11 @@ block content
           if settings.masternodes_page.page_header.show_title == true
             h3#page-title #{settings.localization.mn_title.replace('{1}', settings.coin.name)}
           if settings.masternodes_page.page_header.show_last_updated == true
-            if settings.masternodes_page.page_header.show_title != true && settings.masternodes_page.page_header.show_description != true
-              #page-title-container
-                .sub-page-header
-                  span.fw-bold=settings.localization.last_updated + ':'
-                  span.text-muted#lastUpdatedDate
-            else
-              .sub-page-header(style='margin-bottom:' + (settings.masternodes_page.page_header.show_description == true ? '5' : '0') + 'px')
-                span.fw-bold=settings.localization.last_updated + ':'
-                span.text-muted#lastUpdatedDate
+            .sub-page-header(style='margin-bottom:' + (settings.masternodes_page.page_header.show_description == true ? '5' : '0') + 'px')
+              span.fw-bold=settings.localization.last_updated + ':'
+              span.text-muted#lastUpdatedDate
           if settings.masternodes_page.page_header.show_description == true
-            if settings.masternodes_page.page_header.show_title != true && settings.masternodes_page.page_header.show_last_updated != true
-              #page-title-container
-                .sub-page-header.text-muted=settings.localization.mn_description.replace('{1}', settings.coin.name)
-            else
-              .sub-page-header.text-muted=settings.localization.mn_description.replace('{1}', settings.coin.name)
+            .sub-page-header.text-muted=settings.localization.mn_description.replace('{1}', settings.coin.name)
       .cardSpacer.clearfix
     .card.card-default.border-0.cardSpacer
       .card-header

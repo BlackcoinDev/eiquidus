@@ -45,11 +45,7 @@ block content
           if settings.block_page.page_header.show_title == true
             h3#page-title #{settings.localization.block_title.replace('{1}', settings.coin.name)}
           if settings.block_page.page_header.show_description == true
-            if settings.block_page.page_header.show_title != true
-              #page-title-container
-                .sub-page-header.text-muted=settings.localization.block_description.replace('{1}', settings.coin.name).replace('{2}', block.height)
-            else
-              .sub-page-header.text-muted=settings.localization.block_description.replace('{1}', settings.coin.name).replace('{2}', block.height)
+            .sub-page-header.text-muted=settings.localization.block_description.replace('{1}', settings.coin.name).replace('{2}', block.height)
       .cardSpacer.clearfix
     .card.card-default.border-0.cardSpacer
       .card-header

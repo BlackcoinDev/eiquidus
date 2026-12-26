@@ -30,7 +30,7 @@ block content
           paging: false,
           searching: false,
           ordering: false,
-          autowidth: true,
+          autoWidth: true,
           responsive: true,
           scrollX: true,
           fnDrawCallback: function(settings) {
@@ -44,7 +44,7 @@ block content
           ordering: false,
           scrollY: '250px',
           scrollCollapse: true,
-          autowidth: true,
+          autoWidth: true,
           responsive: true,
           scrollX: true,
           fnDrawCallback: function(settings) {
@@ -91,33 +91,16 @@ block content
           if settings.markets_page.page_header.show_title == true
             h3#page-title !{settings.localization.mkt_title.replace('{1}', marketdata.market_name + ' <span class="small fw-normal">(' + marketdata.coin + '/' + marketdata.exchange + ')</span>')}
           if settings.markets_page.page_header.show_last_updated == true
-            if settings.markets_page.page_header.show_title != true && settings.markets_page.page_header.show_description != true && (settings.markets_page.page_header.show_exchange_url != true && marketdata.url != null && marketdata.url != '')
-              #page-title-container
-                .sub-page-header
-                  span.fw-bold=settings.localization.last_updated + ':'
-                  span.text-muted#lastUpdatedDate
-            else
-              .sub-page-header(style='margin-bottom:' + (settings.markets_page.page_header.show_description == true || (settings.markets_page.page_header.show_exchange_url == true && marketdata.url != null && marketdata.url != '') ? '5' : '0') + 'px')
-                span.fw-bold=settings.localization.last_updated + ':'
-                span.text-muted#lastUpdatedDate
+            .sub-page-header(style='margin-bottom:' + (settings.markets_page.page_header.show_description == true || (settings.markets_page.page_header.show_exchange_url == true && marketdata.url != null && marketdata.url != '') ? '5' : '0') + 'px')
+              span.fw-bold=settings.localization.last_updated + ':'
+              span.text-muted#lastUpdatedDate
           if settings.markets_page.page_header.show_exchange_url == true && marketdata.url != null && marketdata.url != ''
-            if settings.markets_page.page_header.show_title != true && settings.markets_page.page_header.show_last_updated != true && settings.markets_page.page_header.show_description != true
-              #page-title-container
-                .sub-page-header
-                  span.fw-bold='Link to Exchange:'
-                  a.sub-page-header(title='Link to Exchange', target='_blank', href=marketdata.url)
-                    span !{' Trade <span class="small fw-normal">(' + marketdata.coin + '/' + marketdata.exchange + ')</span>'}              
-            else
-              .sub-page-header(style='margin-bottom:' + (settings.markets_page.page_header.show_description == true ? '5' : '0') + 'px')
-                span.fw-bold='Link to Exchange:'
-                a.sub-page-header(title='Link to Exchange', target='_blank', href=marketdata.url)
-                  span !{' Trade <span class="small fw-normal">(' + marketdata.coin + '/' + marketdata.exchange + ')</span>'}
+            .sub-page-header(style='margin-bottom:' + (settings.markets_page.page_header.show_description == true ? '5' : '0') + 'px')
+              span.fw-bold='Link to Exchange:'
+              a.sub-page-header(title='Link to Exchange', target='_blank', rel='noopener noreferrer', href=marketdata.url)
+                span !{' Trade <span class="small fw-normal">(' + marketdata.coin + '/' + marketdata.exchange + ')</span>'}
           if settings.markets_page.page_header.show_description == true
-            if settings.markets_page.page_header.show_title != true && settings.markets_page.page_header.show_last_updated != true && (settings.markets_page.page_header.show_exchange_url != true && marketdata.url != null && marketdata.url != '')
-              #page-title-container
-                .sub-page-header.text-muted=settings.localization.mkt_description.replace('{1}', marketdata.coin + '/' + marketdata.exchange).replace('{2}', marketdata.market_name)
-            else
-              .sub-page-header.text-muted=settings.localization.mkt_description.replace('{1}', marketdata.coin + '/' + marketdata.exchange).replace('{2}', marketdata.market_name)
+            .sub-page-header.text-muted=settings.localization.mkt_description.replace('{1}', marketdata.coin + '/' + marketdata.exchange).replace('{2}', marketdata.market_name)
       .cardSpacer.clearfix
     if settings.markets_page.show_market_select == true && settings.market_count > 1
       .row

@@ -33,11 +33,7 @@ block content
           if settings.transaction_page.page_header.show_title == true
             h3#page-title #{settings.localization.tx_title.replace('{1}', settings.coin.name)}
           if settings.transaction_page.page_header.show_description == true
-            if settings.transaction_page.page_header.show_title != true
-              #page-title-container
-                .sub-page-header.text-muted=settings.localization.tx_description.replace('{1}', settings.coin.name).replace('{2}', tx.blockindex)
-            else
-              .sub-page-header.text-muted=settings.localization.tx_description.replace('{1}', settings.coin.name).replace('{2}', tx.blockindex)
+            .sub-page-header.text-muted=settings.localization.tx_description.replace('{1}', settings.coin.name).replace('{2}', tx.blockindex)
       .cardSpacer.clearfix
     .card.card-default.border-0.cardSpacer
       .card-header
@@ -106,7 +102,7 @@ block content
                       if tx.vin[0].addresses != 'coinbase'
                         th.text-center #{settings.localization.mkt_amount}
                           span.small.fw-normal  (#{settings.coin.symbol})
-                tbody
+              tbody
                 if tx.vin.length > 0
                   if tx.tx_type != null && tx.tx_type.indexOf('pos') !== -1
                     tr.table-info.text-center
@@ -117,7 +113,7 @@ block content
                         tr.table-info.text-center
                           td #{settings.localization.new_coins}
                       else
-                        - var ramountParts = address.amountFixed.split('.');;
+                        - var ramountParts = address.amountFixed.split('.');
                         tr
                           td
                             if address.addresses != 'hidden_address' && address.addresses != 'unknown_address'

@@ -76,21 +76,11 @@ block content
               if settings.richlist_page.page_header.show_title == true
                 h3#page-title #{settings.localization.rl_title.replace('{1}', settings.coin.name)}
               if settings.richlist_page.page_header.show_last_updated == true
-                if settings.richlist_page.page_header.show_title != true && settings.richlist_page.page_header.show_description != true
-                  #page-title-container
-                    .sub-page-header
-                      span.fw-bold=settings.localization.last_updated + ':'
-                      span.text-muted#lastUpdatedDate
-                else
-                  .sub-page-header(style='margin-bottom:' + (settings.richlist_page.page_header.show_description == true ? '5' : '0') + 'px')
-                    span.fw-bold=settings.localization.last_updated + ':'
-                    span.text-muted#lastUpdatedDate
+                .sub-page-header(style='margin-bottom:' + (settings.richlist_page.page_header.show_description == true ? '5' : '0') + 'px')
+                  span.fw-bold=settings.localization.last_updated + ':'
+                  span.text-muted#lastUpdatedDate
               if settings.richlist_page.page_header.show_description == true
-                if settings.richlist_page.page_header.show_title != true && settings.richlist_page.page_header.show_last_updated != true
-                  #page-title-container
-                    .sub-page-header.text-muted=settings.localization.rl_description.replace('{1}', settings.coin.name)
-                else
-                  .sub-page-header.text-muted=settings.localization.rl_description.replace('{1}', settings.coin.name)
+                .sub-page-header.text-muted=settings.localization.rl_description.replace('{1}', settings.coin.name)
           .cardSpacer.clearfix
   .row(style='margin-left:0;margin-right:0;')
     if settings.richlist_page.show_current_balance == true || settings.richlist_page.show_received_coins == true

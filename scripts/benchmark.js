@@ -24,8 +24,9 @@ process.on('SIGTERM', () => {
 });
 
 function exit(exitCode) {
-  mongoose.disconnect();
-  process.exit(exitCode);
+  mongoose.disconnect()
+    .then(() => process.exit(exitCode))
+    .catch(() => process.exit(exitCode));
 }
 
 function check_user_exists(exists, cb) {
@@ -90,7 +91,7 @@ function check_create_user(cb) {
     })
     .catch((err) => {
       console.log('Error: Unable to connect to database: %s', dbString);
-      exit(999);
+      exit(1);
     });
   } else
     return cb();
@@ -132,6 +133,9 @@ function delete_txes(cb) {
     // delete all previous transaction records from the benchmark database
     Tx.deleteMany({}).then(() => {
       return cb();
+    }).catch((err) => {
+      console.error('Error deleting benchmark transactions:', err);
+      exit(1);
     });
   }
 }
@@ -145,6 +149,9 @@ function delete_addresses(cb) {
     // delete all previous address records from the benchmark database
     Address.deleteMany({}).then(() => {
       return cb();
+    }).catch((err) => {
+      console.error('Error deleting benchmark addresses:', err);
+      exit(1);
     });
   }
 }
@@ -160,6 +167,9 @@ function delete_stats(cb) {
     // delete all previous stat records from the benchmark database
     Stats.deleteMany({}).then(() => {
       return cb();
+    }).catch((err) => {
+      console.error('Error deleting benchmark stats:', err);
+      exit(1);
     });
   }
 }
@@ -221,7 +231,13 @@ check_create_user(function() {
                   }
 
                   exit(0);
+                }).catch((err) => {
+                  console.error('Error counting addresses:', err);
+                  exit(1);
                 });
+              }).catch((err) => {
+                console.error('Error counting transactions:', err);
+                exit(1);
               });
             });
           });

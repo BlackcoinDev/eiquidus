@@ -111,7 +111,8 @@ if (isPrimary) {
       return;
     }
 
-    if (code === 0 || code === 999 || signal === 'SIGINT' || signal === 'SIGTERM') {
+    // Code 78 indicates fatal DB configuration/connection failure from worker (POSIX-safe; previously 999)
+    if (code === 0 || code === 78 || signal === 'SIGINT' || signal === 'SIGTERM') {
       console.log('Worker (' + worker.id + ') shutdown complete');
       return;
     }

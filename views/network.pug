@@ -226,21 +226,11 @@ block content
             if settings.network_page.page_header.show_title == true
               h3#page-title #{settings.localization.net_title.replace('{1}', settings.coin.name)}
             if settings.network_page.page_header.show_last_updated == true
-              if settings.network_page.page_header.show_title != true && settings.network_page.page_header.show_description != true
-                #page-title-container
-                  .sub-page-header
-                    span.fw-bold=settings.localization.last_updated + ':'
-                    span.text-muted#lastUpdatedDate
-              else
-                .sub-page-header(style='margin-bottom:' + (settings.network_page.page_header.show_description == true ? '5' : '0') + 'px')
-                  span.fw-bold=settings.localization.last_updated + ':'
-                  span.text-muted#lastUpdatedDate
+              .sub-page-header(style='margin-bottom:' + (settings.network_page.page_header.show_description == true ? '5' : '0') + 'px')
+                span.fw-bold=settings.localization.last_updated + ':'
+                span.text-muted#lastUpdatedDate
             if settings.network_page.page_header.show_description == true
-              if settings.network_page.page_header.show_title != true && settings.network_page.page_header.show_last_updated != true
-                #page-title-container
-                  .sub-page-header.text-muted=settings.localization.net_description.replace('{1}', settings.coin.name)
-              else
-                .sub-page-header.text-muted=settings.localization.net_description.replace('{1}', settings.coin.name)
+              .sub-page-header.text-muted=settings.localization.net_description.replace('{1}', settings.coin.name)
         .cardSpacer.clearfix
       ul.nav.nav-tabs(role='tablist')
         if settings.network_page.connections_table.enabled

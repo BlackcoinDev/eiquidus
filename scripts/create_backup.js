@@ -51,7 +51,7 @@ function verify_collection_exists(cb) {
       });
     }).catch((err) => {
       console.log('Error: Unable to connect to database: %s', err);
-      exit(999);
+      exit(1);
       return cb(true);
     });
   } else
@@ -92,8 +92,8 @@ if (path.isAbsolute(backupFilename)) {
 
 // check if the backup directory exists
 if (!fs.existsSync(backupPath)) {
-  // attempt to create the directory
-  fs.mkdirSync(backupPath);
+  // attempt to create the directory recursively
+  fs.mkdirSync(backupPath, { recursive: true });
 }
 
 // check if backup file already exists

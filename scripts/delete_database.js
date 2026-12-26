@@ -11,22 +11,19 @@ function exit(mongoose, exitCode) {
 
   // check if mongo was connected
   if (mongoose != null) {
+    const disconnectAndFinish = function(code) {
+      Promise.resolve(mongoose.disconnect())
+        .then(() => finishExit(db, code))
+        .catch(() => finishExit(db, code));
+    };
     // check if this is a clean exit
     if (exitCode == 0) {
       // initialize the database
       db.initialize_data_startup(function(initErr) {
-        // disconnect mongo connection
-        mongoose.disconnect();
-
-        // finish exit cleanup
-        finishExit(db, initErr ? 1 : exitCode);
+        disconnectAndFinish(initErr ? 1 : exitCode);
       });
     } else {
-      // disconnect mongo connection
-      mongoose.disconnect();
-
-      // finish exit cleanup
-      finishExit(db, exitCode);
+      disconnectAndFinish(exitCode);
     }
   } else {
     // finish exit cleanup
@@ -62,8 +59,8 @@ function drop_collection(mongoose, colName, cb) {
   });
 }
 
-function delete_prompt(cb) {
-  preserve_claimaddress_prompt(function() {
+function delete_prompt(mongoose, cb) {
+  preserve_claimaddress_prompt(mongoose, function() {
     const rl = readline.createInterface({
       input: process.stdin,
       output: process.stdout
@@ -102,7 +99,7 @@ function delete_prompt(cb) {
   });
 }
 
-function preserve_claimaddress_prompt(cb) {
+function preserve_claimaddress_prompt(mongoose, cb) {
   const ClaimAddress = require('../models/claimaddress');
 
   // check how many claim address records there are
@@ -140,6 +137,9 @@ function preserve_claimaddress_prompt(cb) {
       });
     } else
       return cb();
+  }).catch((err) => {
+    console.error('Error counting claim addresses:', err);
+    exit(mongoose, 1);
   });
 }
 
@@ -181,7 +181,7 @@ if (lib.is_locked([deleteLockName]) == false) {
       console.log('Database connection successful' + '\n');
 
       // prompt for database delete
-      delete_prompt(function(continue_process) {
+      delete_prompt(mongoose, function(continue_process) {
         if (continue_process) {
           // get the list of collections
           mongoose.connection.db.listCollections().toArray().then((collections) => {
@@ -238,7 +238,7 @@ if (lib.is_locked([deleteLockName]) == false) {
       });
     }).catch((err) => {
       console.log('Error: Unable to connect to database: %s', err);
-      exit(mongoose, 999);
+      exit(mongoose, 1);
     });
   } else {
     // another script process is currently running

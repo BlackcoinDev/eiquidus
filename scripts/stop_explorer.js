@@ -1,63 +1,84 @@
 const settings = require('../lib/settings');
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 
 function validate_port(port) {
-  if (port == null || typeof port !== 'number' || port < 1 || port > 65535)
-    return false;
-  else
-    return true;
+  return (port != null && typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535);
 }
 
-function check_webserver_running(cb) {
-  // determine operating system
-  switch (process.platform) {
-    case 'win32':
-      // windows
-      exec(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${settings.webserver.port} ^| findstr LISTENING') do @echo %~nxa`, (err, stdout, stderr) => {
-        // check if the port is open
-        if (stdout != null && stdout != '') {
-          // split the results in case there are multiple (usually because of ipv4 and ipv6)
-          split = stdout.split('\n');
+function parseListenerPids(stdout, platform) {
+  if (!stdout || typeof stdout !== 'string')
+    return [];
+  const lines = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const pids = new Set();
 
-          // return the kill cmd
-          return cb(`taskkill /f /pid ${split[0]}`);
-        } else
-          return cb(null);
-      });
-      break;
-    default:
-      // linux, macos, etc.
-      exec(`lsof -t -i:${settings.webserver.port}`, (err, stdout, stderr) => {
-        // check if the port is open
-        if (stdout != null && stdout != '') {
-          // return the kill cmd
-          return cb(`kill -2 ${stdout.trim()}`);
-        } else
-          return cb(null);
-      });
+  for (const line of lines) {
+    if (platform === 'win32') {
+      const cols = line.split(/\s+/);
+      const maybePid = cols[cols.length - 1];
+      if (/^\d+$/.test(maybePid) && Number(maybePid) > 0)
+        pids.add(Number(maybePid));
+    } else if (/^\d+$/.test(line) && Number(line) > 0) {
+      pids.add(Number(line));
+    }
+  }
+  return Array.from(pids);
+}
+
+function findListeningPids(port, cb) {
+  if (process.platform === 'win32') {
+    execFile('netstat', ['-ano', '-p', 'tcp'], (err, stdout) => {
+      if (err || !stdout)
+        return cb([]);
+      const matching = stdout
+        .split(/\r?\n/)
+        .filter((line) => line.includes(`:${port} `) && line.includes('LISTENING'))
+        .join('\n');
+      return cb(parseListenerPids(matching, 'win32'));
+    });
+    return;
+  }
+
+  execFile('lsof', ['-t', '-sTCP:LISTEN', `-i:${port}`], (err, stdout) => {
+    if (err || !stdout)
+      return cb([]);
+    return cb(parseListenerPids(stdout, process.platform));
+  });
+}
+
+if (require.main === module) {
+  if (validate_port(settings.webserver.port)) {
+    findListeningPids(settings.webserver.port, function(pids) {
+      if (pids.length === 0) {
+        console.log('Error: Cannot stop explorer because it is not currently running');
+        process.exit(1);
+      }
+
+      let signaled = 0;
+      for (const pid of pids) {
+        try {
+          process.kill(pid, 'SIGINT');
+          signaled++;
+        } catch (err) {
+          if (!err || err.code !== 'ESRCH')
+            console.warn(`Failed to signal PID ${pid}:`, err && err.message ? err.message : err);
+        }
+      }
+
+      if (signaled === 0) {
+        console.log('Error: Cannot stop explorer because no listening process could be signaled');
+        process.exit(1);
+      }
+
+      console.log(`${settings.localization.explorer_shutting_down}.. ${settings.localization.please_wait}..`);
+      process.exit(0);
+    });
+  } else {
+    console.log('Error: webserver.port value not found in settings.json.');
+    process.exit(1);
   }
 }
 
-// check if the webserver.port value is a valid port #
-if (validate_port(settings.webserver.port) == true) {
-  // check if the server is currently running
-  check_webserver_running(function(killcmd) {
-    // check return value
-    if (killcmd != null) {
-      // send a kill signal to the process that is currently using the explorer's server port
-      exec(killcmd, (err, stdout, stderr) => {
-        // show shutdown msg
-        console.log(`${settings.localization.explorer_shutting_down}.. ${settings.localization.please_wait}..`);
-        process.exit(0);
-      });
-    } else {
-      // webserver is not running
-      console.log('Error: Cannot stop explorer because it is not currently running');
-      process.exit(1);
-    }
-  });
-} else {
-  // invalid port number
-  console.log('Error: webserver.port value not found in settings.json.');
-  process.exit(1);
-}
+module.exports = {
+  validate_port,
+  parseListenerPids
+};
