@@ -83,4 +83,46 @@ describe('Phase 5B: Frontend Polling & Asset Optimization', function() {
     }
     expect(checked).toBe(14);
   });
+
+  it('includes Lighthouse CLS, SEO, a11y, and Chart.js animation: false fixes', function() {
+    const layoutSrc = fs.readFileSync(path.join(ROOT, 'views/layout.pug'), 'utf8');
+    expect(layoutSrc).toContain("meta(name='description', content=metaDescription)");
+    expect(layoutSrc).toContain('main#main-container(class=mainContainerClasses)');
+    expect(layoutSrc).not.toMatch(/span#search-header-span\([^)]*\balt=/);
+    expect(layoutSrc).not.toMatch(/span#search-header-span\([^)]*\baria-label=/);
+    expect(layoutSrc).toContain("button#search-header-button(type='button', aria-label='Search'");
+    expect(layoutSrc).toContain("a#side-header-toggle.side-header-toggle(href='#', aria-label='Expand Menu', aria-expanded='false')");
+    expect(layoutSrc).toContain("$('a#side-header-toggle').attr('aria-label', toggleLabel).attr('aria-expanded', String(showMenu));");
+    expect(layoutSrc).not.toContain("attr('alt', (showMenu");
+    expect(layoutSrc).toContain('width="128" height="128"');
+    const infoSrc = fs.readFileSync(path.join(ROOT, 'views/info.pug'), 'utf8');
+    expect(infoSrc).toContain("img(src=settings.shared_pages.logo, alt=settings.coin.name + ' Logo', width='128', height='128'");
+    expect(layoutSrc).toContain("const isLcpLogo = ('#{active}' === 'home');");
+    expect(layoutSrc).toContain("img.vertical-align-middle(src=social.image_path, alt=settings.coin.name + ' ' + social.tooltip_text, width='31', height='31'");
+    expect(layoutSrc).toContain("a.nav-link(href='/', aria-label=settings.localization.menu_explorer)");
+    expect(layoutSrc).toContain("a.nav-link(href='/richlist', aria-label=settings.localization.menu_richlist)");
+    expect((layoutSrc.match(/animation: false/g) || []).length).toBeGreaterThanOrEqual(2);
+
+    const chartViews = [
+      { file: 'views/market.pug', expected: 1 },
+      { file: 'views/richlist.pug', expected: 1 },
+      { file: 'views/reward.pug', expected: 2 }
+    ];
+    for (const cv of chartViews) {
+      const src = fs.readFileSync(path.join(ROOT, cv.file), 'utf8');
+      expect((src.match(/animation: false/g) || []).length).toBe(cv.expected);
+    }
+
+    const headerViews = [
+      'address.pug', 'block.pug', 'claim_address.pug', 'error.pug', 'index.pug',
+      'info.pug', 'market.pug', 'masternodes.pug', 'movement.pug', 'network.pug',
+      'orphans.pug', 'reward.pug', 'richlist.pug', 'tx.pug'
+    ];
+    for (const hv of headerViews) {
+      const full = path.join(ROOT, 'views', hv);
+      expect(() => pug.compileFile(full)).not.toThrow();
+      const src = fs.readFileSync(full, 'utf8');
+      expect(src).toContain("alt=settings.coin.name + ' Logo', width='48', height='48'");
+    }
+  });
 });

@@ -4,7 +4,9 @@ html(lang='en')
     meta(charset='UTF-8')
     meta(name='viewport' content='width=device-width, initial-scale=1')
     meta(http-equiv='Content-Language', content='en')
+    - var metaDescription = (settings.localization && typeof settings.localization.ex_description === 'string' && settings.localization.ex_description.trim() !== '' ? settings.localization.ex_description.replace('{1}', settings.coin.name) : settings.coin.name + ' Block Explorer');
     meta(name='version', content=settings.explorer_version + (settings.revision == null || settings.revision == '' ? '' : `-${settings.revision}`))
+    meta(name='description', content=metaDescription)
     title=(page_title_prefix == null || page_title_prefix == '' ? settings.localization.error_title.replace('{1}', settings.coin.name) : page_title_prefix) + ' - ' + settings.shared_pages.page_title
     if settings.shared_pages.favicons.favicon32 != ''
       link(rel='icon', href='/' + settings.shared_pages.favicons.favicon32, sizes='32x32')
@@ -33,6 +35,19 @@ html(lang='en')
       }
       @media (prefers-reduced-motion: reduce) {
         .header-img-rotating { animation: none; }
+      }
+      img#logo-panel {
+        height: 128px;
+        width: auto;
+        max-width: 100%;
+        object-fit: contain;
+      }
+      div#footer-container {
+        min-height: 50px;
+      }
+      div#nethashChartParent canvas,
+      div#difficultyChartParent canvas {
+        width: 100% !important;
       }
     script(type='text/javascript', src='https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js', integrity='sha512-v2CJ7UaYy4JwqLDIrZUI/4hqeoQieOmAZNXBeQyjo21dadnwR+8ZaIJVT8EE2iyI61OV8e6M8PP2/4hpQINQ/g==', crossorigin='anonymous', referrerpolicy='no-referrer')
     script(type='text/javascript', src='https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js', integrity='sha384-ka7Sk0Gln4gmtz2MlQnikT1wXgYsOg+OMhuP+IlRH9sENBO0LRn5q+8nbTov4+1p', crossorigin='anonymous')
@@ -391,7 +406,10 @@ html(lang='en')
           return '<div class="card-header"><strong>Market Cap <span class="small fw-normal">(USD)</span></strong></div><div class="card-body"><div id="usdMarketCapPanelLoading" class="header-panel"><i class="fa-solid fa-spinner fa-spin-pulse"></i></div><div id="usdMarketCapPanel" class="header-panel" style="display:none;"><span class="fa-solid fa-chart-line"></span><label id="usdMarketCap"></label></div></div>';
         }
         function getLogoPanel() {
-          return `<img id="logo-panel" src="#{settings.shared_pages.logo}" style="height:128px;" alt="${"#{settings.coin.name}".replace(/"/g, '&quot;')} Logo" title="${"#{settings.coin.name}".replace(/"/g, '&quot;')} Logo" />`;
+          const isLcpLogo = ('#{active}' === 'home');
+          const priorityAttr = isLcpLogo ? ' fetchpriority="high"' : '';
+          const escapedCoin = "#{settings.coin.name}".replace(/"/g, '&quot;');
+          return `<div style="display:flex;align-items:center;justify-content:center;min-height:128px;"><img id="logo-panel" src="#{settings.shared_pages.logo}" width="128" height="128" style="height:128px;width:auto;max-width:100%;object-fit:contain;" alt="${escapedCoin} Logo" title="${escapedCoin} Logo"${priorityAttr} /></div>`;
         }
         function getSpacerPanel() {
           return `<div class="panel_spacer"></div>`;
@@ -864,6 +882,7 @@ html(lang='en')
                 datasets: netHashDataSet
               },
               options: {
+                animation: false,
                 maintainAspectRatio: false,
                 elements: {
                   point: {
@@ -1036,6 +1055,7 @@ html(lang='en')
                 datasets: diffDataSets
               },
               options: {
+                animation: false,
                 maintainAspectRatio: false,
                 elements: {
                   point: {
@@ -1213,7 +1233,9 @@ html(lang='en')
 
             const showMenu = $('div#side-nav-bar').hasClass('show-menu');
 
-            $('a#side-header-toggle > span').toggleClass('fa-regular fa-solid fa-rectangle-xmark fa-bars').attr('data-bs-original-title', (showMenu ? 'Shrink Menu' : 'Expand Menu')).attr('alt', (showMenu ? 'Shrink Menu' : 'Expand Menu'));
+            const toggleLabel = (showMenu ? 'Shrink Menu' : 'Expand Menu');
+            $('a#side-header-toggle').attr('aria-label', toggleLabel).attr('aria-expanded', String(showMenu));
+            $('a#side-header-toggle > span').toggleClass('fa-regular fa-solid fa-rectangle-xmark fa-bars').attr('data-bs-original-title', toggleLabel);
             hideMarketDropdown();
 
             if ($().tooltip) {
@@ -1499,8 +1521,8 @@ html(lang='en')
             else if settings.shared_pages.page_header.home_link == 'coin'
               a.navbar-brand(href='/', style='order:-1;') #{settings.coin.name}
             else if settings.shared_pages.page_header.home_link == 'logo'
-              a(href='/', alt=settings.coin.name + ' Home', title=settings.coin.name + ' Home', style='order:-1;', data-bs-toggle='tooltip', data-bs-placement='bottom')
-                img.logo-main(src=(settings.shared_pages.page_header.home_link_logo == null || settings.shared_pages.page_header.home_link_logo == '' ? settings.shared_pages.logo : settings.shared_pages.page_header.home_link_logo), style='margin:0;max-height:' + settings.shared_pages.page_header.home_link_logo_height + 'px;')
+              a(href='/', title=settings.coin.name + ' Home', aria-label=settings.coin.name + ' Home', style='order:-1;', data-bs-toggle='tooltip', data-bs-placement='bottom')
+                img.logo-main(src=(settings.shared_pages.page_header.home_link_logo == null || settings.shared_pages.page_header.home_link_logo == '' ? settings.shared_pages.logo : settings.shared_pages.page_header.home_link_logo), alt=settings.coin.name + ' Logo', width=settings.shared_pages.page_header.home_link_logo_height, height=settings.shared_pages.page_header.home_link_logo_height, style='margin:0;max-height:' + settings.shared_pages.page_header.home_link_logo_height + 'px;width:auto;object-fit:contain;')
             .collapse.navbar-collapse(id='navbar-collapse')
               ul.navbar-nav(style='width:100%;')
                 li#home.nav-item
@@ -1586,8 +1608,8 @@ html(lang='en')
                             span(class=pg.menu_fontawesome_class)
                             span.margin-left-5=pg.menu_title
             if settings.shared_pages.page_header.search.enabled == true && settings.shared_pages.page_header.search.position.toString().toLowerCase() == 'inside-header'
-              span#search-header-span(alt='Search', title='Search', data-bs-toggle='tooltip', data-bs-placement='left')
-                button#search-header-button(data-bs-toggle='collapse', data-bs-target='#search-navbar-collapse')
+              span#search-header-span(title='Search', data-bs-toggle='tooltip', data-bs-placement='left')
+                button#search-header-button(type='button', aria-label='Search', data-bs-toggle='collapse', data-bs-target='#search-navbar-collapse')
                   span.fa-solid.fa-magnifying-glass
         if settings.shared_pages.page_header.search.enabled == true && settings.shared_pages.page_header.search.position.toString().toLowerCase() == 'inside-header'
           div#search-navbar-collapse.collapse
@@ -1605,13 +1627,13 @@ html(lang='en')
             else if settings.shared_pages.page_header.home_link == 'coin'
               a.navbar-brand.nav-link(href='/', style='order:-1;') #{settings.coin.name}
             else if settings.shared_pages.page_header.home_link == 'logo'
-              a(href='/', alt=settings.coin.name + ' Home', title=settings.coin.name + ' Home', style='order:-1;', data-bs-toggle='tooltip', data-bs-placement='bottom')
-                img.logo-main(src=(settings.shared_pages.page_header.home_link_logo == null || settings.shared_pages.page_header.home_link_logo == '' ? settings.shared_pages.logo : settings.shared_pages.page_header.home_link_logo), style='margin:0;max-height:' + settings.shared_pages.page_header.home_link_logo_height + 'px;')
-            a#side-header-toggle.side-header-toggle(href='#')
-              span.fa-solid.fa-bars(alt='Expand Menu', title='Expand Menu', data-bs-toggle='tooltip', data-bs-placement='right', style='width: 24px;')
+              a(href='/', title=settings.coin.name + ' Home', aria-label=settings.coin.name + ' Home', style='order:-1;', data-bs-toggle='tooltip', data-bs-placement='bottom')
+                img.logo-main(src=(settings.shared_pages.page_header.home_link_logo == null || settings.shared_pages.page_header.home_link_logo == '' ? settings.shared_pages.logo : settings.shared_pages.page_header.home_link_logo), alt=settings.coin.name + ' Logo', width=settings.shared_pages.page_header.home_link_logo_height, height=settings.shared_pages.page_header.home_link_logo_height, style='margin:0;max-height:' + settings.shared_pages.page_header.home_link_logo_height + 'px;width:auto;object-fit:contain;')
+            a#side-header-toggle.side-header-toggle(href='#', aria-label='Expand Menu', aria-expanded='false')
+              span.fa-solid.fa-bars(title='Expand Menu', data-bs-toggle='tooltip', data-bs-placement='right', style='width: 24px;')
             if settings.shared_pages.page_header.search.enabled == true && settings.shared_pages.page_header.search.position.toString().toLowerCase() == 'inside-header'
-              span#search-header-span(alt='Search', title='Search', data-bs-toggle='tooltip', data-bs-placement='left')
-                button#search-header-button(data-bs-toggle='collapse', data-bs-target='#search-navbar-collapse')
+              span#search-header-span(title='Search', data-bs-toggle='tooltip', data-bs-placement='left')
+                button#search-header-button(type='button', aria-label='Search', data-bs-toggle='collapse', data-bs-target='#search-navbar-collapse')
                   span.fa-solid.fa-magnifying-glass
         if settings.shared_pages.page_header.search.enabled == true && settings.shared_pages.page_header.search.position.toString().toLowerCase() == 'inside-header'
           div#search-navbar-collapse.collapse.flexGrow1
@@ -1626,41 +1648,41 @@ html(lang='en')
           nav.side-nav
             ul.navbar-nav
               li#sidebar-offcanvas-close.nav-item.text-end
-                a.nav-link.d-inline(href='#', alt='Close Menu', title='Close Menu', data-bs-toggle='tooltip', data-bs-placement='right')
+                a.nav-link.d-inline(href='#', aria-label='Close Menu', title='Close Menu', data-bs-toggle='tooltip', data-bs-placement='right')
                   span.fa-2xl.fa-regular.fa-rectangle-xmark(type='button', data-bs-dismiss='offcanvas' aria-label='Close')
-              li#home.nav-item(alt=settings.localization.menu_explorer, title=settings.localization.menu_explorer, data-bs-toggle='tooltip', data-bs-placement='right')
-                a.nav-link(href='/')
+              li#home.nav-item(title=settings.localization.menu_explorer, data-bs-toggle='tooltip', data-bs-placement='right')
+                a.nav-link(href='/', aria-label=settings.localization.menu_explorer)
                   span.nav-icon.fa-solid.fa-cubes
                   span.margin-left-5 #{settings.localization.menu_explorer}
               if settings.blockchain_specific.heavycoin.enabled == true && settings.blockchain_specific.heavycoin.reward_page.enabled == true
-                li#reward.nav-item(alt=settings.localization.menu_reward, title=settings.localization.menu_reward, data-bs-toggle='tooltip', data-bs-placement='right')
-                  a.nav-link(href='/reward')
+                li#reward.nav-item(title=settings.localization.menu_reward, data-bs-toggle='tooltip', data-bs-placement='right')
+                  a.nav-link(href='/reward', aria-label=settings.localization.menu_reward)
                     span.nav-icon.fa-solid.fa-star
                     span.margin-left-5 #{settings.localization.menu_reward}
               if settings.masternodes_page.enabled == true
-                li#masternodes.nav-item(alt="Masternodes", title="Masternodes", data-bs-toggle='tooltip', data-bs-placement='right')
-                  a.nav-link(href='/masternodes')
+                li#masternodes.nav-item(title="Masternodes", data-bs-toggle='tooltip', data-bs-placement='right')
+                  a.nav-link(href='/masternodes', aria-label="Masternodes")
                     span.nav-icon.fa-solid.fa-share-nodes
                     span.margin-left-5 Masternodes
               if settings.movement_page.enabled == true
-                li#movement.nav-item(alt=settings.localization.menu_movement, title=settings.localization.menu_movement, data-bs-toggle='tooltip', data-bs-placement='right')
-                  a.nav-link(href='/movement')
+                li#movement.nav-item(title=settings.localization.menu_movement, data-bs-toggle='tooltip', data-bs-placement='right')
+                  a.nav-link(href='/movement', aria-label=settings.localization.menu_movement)
                     span.nav-icon.fa-regular.fa-money-bill-1
                     span.margin-left-5 #{settings.localization.menu_movement}
               if settings.network_page.enabled == true && (settings.network_page.connections_table.enabled == true || settings.network_page.addnodes_table.enabled == true || settings.network_page.onetry_table.enabled == true)
-                li#network.nav-item(alt=settings.localization.menu_network, title=settings.localization.menu_network, data-bs-toggle='tooltip', data-bs-placement='right')
-                  a.nav-link(href='/network')
+                li#network.nav-item(title=settings.localization.menu_network, data-bs-toggle='tooltip', data-bs-placement='right')
+                  a.nav-link(href='/network', aria-label=settings.localization.menu_network)
                     span.nav-icon.fa-solid.fa-network-wired
                     span.margin-left-5 #{settings.localization.menu_network}
               if settings.richlist_page.enabled == true
-                li#richlist.nav-item(alt=settings.localization.menu_richlist, title=settings.localization.menu_richlist, data-bs-toggle='tooltip', data-bs-placement='right')
-                  a.nav-link(href='/richlist')
+                li#richlist.nav-item(title=settings.localization.menu_richlist, data-bs-toggle='tooltip', data-bs-placement='right')
+                  a.nav-link(href='/richlist', aria-label=settings.localization.menu_richlist)
                     span.nav-icon.fa-brands.fa-btc
                     span.margin-left-5 #{settings.localization.menu_richlist}
               if settings.markets_page.enabled == true
                 if settings.markets_page.show_market_dropdown_menu == true && settings.market_count > 1
-                  li#markets.dropend.nav-item.side-market-menu(alt=settings.localization.menu_markets, title=settings.localization.menu_markets, data-bs-toggle='tooltip', data-bs-placement='right')
-                    a.nav-link.dropdown-toggle(href='#')
+                  li#markets.dropend.nav-item.side-market-menu(title=settings.localization.menu_markets, data-bs-toggle='tooltip', data-bs-placement='right')
+                    a.nav-link.dropdown-toggle(href='#', aria-label=settings.localization.menu_markets)
                       span.nav-icon.fa-solid.fa-chart-line
                       span.margin-left-5 #{settings.localization.menu_markets}
                     div#side-market-menu.navbar(class=dropdownClasses)
@@ -1683,36 +1705,36 @@ html(lang='en')
                                 span #{mkt.name}
                                   span.small.fw-normal  (#{pair.pair})
                 else
-                  li#markets.nav-item(alt=settings.localization.menu_markets, title=settings.localization.menu_markets, data-bs-toggle='tooltip', data-bs-placement='right')
-                    a.nav-link(href='/markets/' + settings.markets_page.default_exchange.exchange_name + '/' + settings.markets_page.default_exchange.trading_pair)
+                  li#markets.nav-item(title=settings.localization.menu_markets, data-bs-toggle='tooltip', data-bs-placement='right')
+                    a.nav-link(href='/markets/' + settings.markets_page.default_exchange.exchange_name + '/' + settings.markets_page.default_exchange.trading_pair, aria-label=settings.localization.menu_markets)
                       span.nav-icon.fa-solid.fa-chart-line
                       span.margin-left-5 #{settings.localization.menu_markets}
               if settings.api_page.enabled == true
-                li#info.nav-item(alt=settings.localization.menu_api, title=settings.localization.menu_api, data-bs-toggle='tooltip', data-bs-placement='right')
-                  a.nav-link(href='/info')
+                li#info.nav-item(title=settings.localization.menu_api, data-bs-toggle='tooltip', data-bs-placement='right')
+                  a.nav-link(href='/info', aria-label=settings.localization.menu_api)
                     span.nav-icon.fa-solid.fa-circle-info
                     span.margin-left-5 #{settings.localization.menu_api}
               if settings.claim_address_page.show_header_menu == true && settings.claim_address_page.enabled == true
-                li#claim-address.nav-item(alt=settings.localization.menu_claim_address, title=settings.localization.menu_claim_address, data-bs-toggle='tooltip', data-bs-placement='right')
-                  a.nav-link(href='/claim')
+                li#claim-address.nav-item(title=settings.localization.menu_claim_address, data-bs-toggle='tooltip', data-bs-placement='right')
+                  a.nav-link(href='/claim', aria-label=settings.localization.menu_claim_address)
                     span.nav-icon.fa-regular.fa-address-card
                     span.margin-left-5 #{settings.localization.menu_claim_address}
               if settings.orphans_page.enabled == true
-                li#orphans.nav-item(alt=settings.localization.menu_orphans, title=settings.localization.menu_orphans, data-bs-toggle='tooltip', data-bs-placement='right')
-                  a.nav-link(href='/orphans')
+                li#orphans.nav-item(title=settings.localization.menu_orphans, data-bs-toggle='tooltip', data-bs-placement='right')
+                  a.nav-link(href='/orphans', aria-label=settings.localization.menu_orphans)
                     span.nav-icon.fa-regular.fa-rectangle-xmark
                     span.margin-left-5 #{settings.localization.menu_orphans}
               each plugin in settings.plugins.allowed_plugins
                 if plugin != null && plugin.enabled == true && plugin.pages != null && plugin.pages.length > 0
                   each pg in plugin.pages
                     if pg.enabled == true && pg.show_header_menu == true
-                      li.nav-item(id=pg.page_id, alt=pg.menu_title, title=pg.menu_title, data-bs-toggle='tooltip', data-bs-placement='right')
-                        a.nav-link(href='/' + pg.route_suffix)
+                      li.nav-item(id=pg.page_id, title=pg.menu_title, data-bs-toggle='tooltip', data-bs-placement='right')
+                        a.nav-link(href='/' + pg.route_suffix, aria-label=pg.menu_title)
                           span.nav-icon(class=pg.menu_fontawesome_class)
                           span.margin-left-5=pg.menu_title
         div#side-offcanvas.offcanvas.offcanvas-start(tabindex='-1')
           div.offcanvas-body.navbar(class=sideBarClasses)
-      div#main-container(class=mainContainerClasses)
+      main#main-container(class=mainContainerClasses)
         div#main-child-container(class=mainContainerChildClasses)
           if showSync != null && showSync == true
             .col-lg-12
@@ -1774,11 +1796,11 @@ html(lang='en')
           each social in settings.shared_pages.page_footer.social_links
             if social.enabled
               li.float-start
-                a.nav-link.social-link.border-0(href=social.url, target='_blank', rel='noopener noreferrer', alt=settings.coin.name + ' ' + social.tooltip_text, title=settings.coin.name + ' ' + social.tooltip_text, data-bs-toggle='tooltip', data-bs-placement='top')
+                a.nav-link.social-link.border-0(href=social.url, target='_blank', rel='noopener noreferrer', title=settings.coin.name + ' ' + social.tooltip_text, aria-label=settings.coin.name + ' ' + social.tooltip_text, data-bs-toggle='tooltip', data-bs-placement='top')
                   if social.fontawesome_class != null && social.fontawesome_class != ''
                     span(class='vertical-align-middle ' + social.fontawesome_class)
                   else
-                    img(class='vertical-align-middle', src=social.image_path)
+                    img.vertical-align-middle(src=social.image_path, alt=settings.coin.name + ' ' + social.tooltip_text, width='31', height='31', style='width:31px;height:31px;object-fit:contain;')
       .col-4.navbar-nav
         ul.nav.justify-content-center
           li.text-center
