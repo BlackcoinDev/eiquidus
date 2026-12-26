@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const Schema = mongoose.Schema;
 
 const PendingBlockSchema = new Schema({
-  blockindex: { type: Number, required: true, index: true },
+  blockindex: { type: Number, required: true },
   blockhash: { type: String, required: true, lowercase: true },
   direction: { type: String, enum: ['apply', 'rollback'], required: true },
   state: { type: String, enum: ['staged', 'applying_addresses', 'reverting_addresses'], required: true },

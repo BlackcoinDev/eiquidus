@@ -3,10 +3,10 @@ const Schema = mongoose.Schema;
 const D0 = () => mongoose.Types.Decimal128.fromString('0');
 
 const AddressTXSchema = new Schema({
-  a_id: { type: String, index: true},
+  a_id: { type: String },
   blockindex: {type: Number, default: 0, index: true},
   txid: { type: String, lowercase: true, index: true},
-  amount: { type: Schema.Types.Decimal128, default: D0, index: true}
+  amount: { type: Schema.Types.Decimal128, default: D0 }
 }, {id: false});
 
 AddressTXSchema.index({ a_id: 1, blockindex: -1 });

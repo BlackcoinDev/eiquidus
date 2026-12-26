@@ -2,7 +2,7 @@ var mongoose = require('mongoose'),
     Schema = mongoose.Schema;
 
 var MarketsSchema = new Schema({
-  market: { type: String, index: true },
+  market: { type: String },
   coin_symbol: { type: String },
   pair_symbol: { type: String },
   summary: { type: Object, default: {} },

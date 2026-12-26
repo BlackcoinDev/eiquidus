@@ -13,8 +13,7 @@ var PeersSchema = new Schema({
   table_type: {
     type:    String,
     enum:    ["C", "A", "O"], // "C"=Connections, "A"=AddNodes, "O"=OneTry
-    default: "C",
-    index:   true
+    default: "C"
   }
 });
 

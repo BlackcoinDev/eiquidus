@@ -353,5 +353,34 @@ describe('Phase 5A: Backend DB, Caching & Sync Efficiency', function() {
       const routesSrc = fs.readFileSync(path.join(ROOT, 'routes/index.js'), 'utf8');
       expect(routesSrc).toContain('fileTimestampCache.get(');
     });
+
+    it('drops redundant/unused single-key Mongoose indexes while keeping covering compound indexes', function() {
+      const AddressTx = require('../models/addresstx');
+      const Tx = require('../models/tx');
+      const Address = require('../models/address');
+      const Peers = require('../models/peers');
+      const PendingBlock = require('../models/pendingblock');
+      const Markets = require('../models/markets');
+
+      expect(AddressTx.schema.path('a_id').options.index).toBeUndefined();
+      expect(AddressTx.schema.path('amount').options.index).toBeUndefined();
+      expect(AddressTx.schema.indexes().some(([f]) => f.a_id === 1 && f.blockindex === -1)).toBeTrue();
+      expect(AddressTx.schema.indexes().some(([f]) => f.a_id === 1 && f.txid === 1)).toBeTrue();
+
+      expect(Tx.schema.path('timestamp').options.index).toBeUndefined();
+      expect(Tx.schema.indexes().some(([f]) => f.blockindex === -1 && f.total === -1)).toBeTrue();
+
+      expect(Address.schema.path('sent').options.index).toBeUndefined();
+      expect(Address.schema.path('balance').options.index).toBeTrue();
+
+      expect(Peers.schema.path('table_type').options.index).toBeUndefined();
+      expect(Peers.schema.indexes().some(([f]) => f.table_type === 1 && f.ipv6 === 1 && f.address === 1)).toBeTrue();
+
+      expect(PendingBlock.schema.path('blockindex').options.index).toBeUndefined();
+      expect(PendingBlock.schema.indexes().some(([f, o]) => f.blockindex === 1 && f.blockhash === 1 && f.direction === 1 && o && o.unique === true)).toBeTrue();
+
+      expect(Markets.schema.path('market').options.index).toBeUndefined();
+      expect(Markets.schema.indexes().some(([f]) => f.market === 1 && f.coin_symbol === 1 && f.pair_symbol === 1)).toBeTrue();
+    });
   });
 });

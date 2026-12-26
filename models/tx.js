@@ -7,7 +7,7 @@ const TxSchema = new Schema({
   vin: { type: Array, default: [] },
   vout: { type: Array, default: [] },
   total: { type: Schema.Types.Decimal128, default: D0, index: true },
-  timestamp: { type: Number, default: 0, index: true },
+  timestamp: { type: Number, default: 0 },
   blockhash: { type: String, index: true },
   blockindex: {type: Number, default: 0, index: true},
   tx_type: { type: String, default: null },
