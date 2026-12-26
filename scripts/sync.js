@@ -11,6 +11,7 @@ const Richlist = require('../models/richlist');
 const Stats = require('../models/stats');
 const settings = require('../lib/settings');
 const security = require('../lib/security');
+const peerUtils = require('../lib/peers');
 const async = require('async');
 const Decimal = require('decimal.js');
 let mode = 'update';
@@ -902,68 +903,6 @@ function block_sync(reindex, stats) {
   });
 }
 
-function process_peer_object(peerList, peer) {
-  const table_types = [
-    {
-      table_type: 'C',
-      enabled: settings.network_page.connections_table.enabled,
-      port_filter: settings.network_page.connections_table.port_filter,
-      hide_protocols: settings.network_page.connections_table.hide_protocols
-    },
-    {
-      table_type: 'A',
-      enabled: settings.network_page.addnodes_table.enabled,
-      port_filter: settings.network_page.addnodes_table.port_filter,
-      hide_protocols: settings.network_page.addnodes_table.hide_protocols
-    },
-    {
-      table_type: 'O',
-      enabled: settings.network_page.onetry_table.enabled,
-      port_filter: settings.network_page.onetry_table.port_filter,
-      hide_protocols: settings.network_page.onetry_table.hide_protocols
-    }
-  ];
-  let newPeers = [];
-
-  // loop through the table types
-  table_types.forEach(function (table_type) {
-    // check if this table type is enabled
-    if (table_type.enabled) {
-      const normalized_port_filter = (parseInt(table_type.port_filter) || -1);
-      let add_peer = true;
-
-      // filter out this peer in the following scenarios:
-      // 1) if the peers port is not included in the port_filter setting
-      // 2) if the port column/field should be hidden based on the port_filter
-      //    setting and the peer has connected more than once on different ports
-      // 3) if the peers protocol is included in the hide_protocols setting
-      if (
-        (
-          normalized_port_filter > 0 &&
-          normalized_port_filter != (parseInt(peer.port) || -1)
-        ) ||
-        (
-          normalized_port_filter == -1 &&
-          peerList.some(item => item.address == peer.address && item.table_type == table_type.table_type)
-        ) ||
-        table_type.hide_protocols.indexOf(parseInt(peer.protocol) || -1) > -1
-      )
-        add_peer = false;
-
-      // check if the peer should be added to the array
-      if (add_peer) {
-        // add peer to the array
-        newPeers.push({...peer});
-
-        // set the correct table type
-        newPeers[newPeers.length - 1].table_type = table_type.table_type;
-      }
-    }
-  });
-
-  return newPeers;
-}
-
 function bulkUpsertPeers(peerList, cb) {
   const batch_size = settings.sync.batch_size;
   let index = 0;
@@ -1801,7 +1740,7 @@ if (lib.is_locked([database]) == false) {
                 // check if the peer was found in the local database
                 if (peer) {
                   // process the existing peer to refresh the data
-                  const newPeers = process_peer_object(peerList, {
+                  const newPeers = peerUtils.processPeerObject(peerList, {
                     address: address,
                     port: port,
                     protocol: peer.protocol,
@@ -1809,7 +1748,7 @@ if (lib.is_locked([database]) == false) {
                     country: peer.country,
                     country_code: peer.country_code,
                     ipv6: (address && address.length > 15)
-                  });
+                  }, settings.network_page);
 
                   // check if any peers should be saved
                   if (newPeers != null && newPeers.length > 0) {
@@ -1830,13 +1769,13 @@ if (lib.is_locked([database]) == false) {
                 } else {
                   // this peer does not exist in the local database from last peer sync
                   // process the peer object
-                  const newPeers = process_peer_object(peerList, {
+                  const newPeers = peerUtils.processPeerObject(peerList, {
                     address: security.sanitizePeerString(address, 64),
                     port: security.sanitizePeerString(port, 10),
                     protocol: body[i].version,
                     version: security.sanitizePeerString(body[i].subver, 128),
                     ipv6: (address && address.length > 15)
-                  });
+                  }, settings.network_page);
 
                   // check if any peers should be saved
                   if (newPeers != null && newPeers.length > 0) {
