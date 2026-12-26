@@ -20,7 +20,8 @@ const StatsSchema = new Schema({
   orphan_index: { type: Number, default: 0 },
   orphan_current: { type: Number, default: 0 },
   newer_claim_address: { type: Boolean, default: false },
-  address_count: { type: Number, default: 0 }
+  address_count: { type: Number, default: 0 },
+  schema_version: { type: Number, default: 0 }
 });
 
 module.exports = mongoose.model('coinstats', StatsSchema);
