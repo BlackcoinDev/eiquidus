@@ -1,88 +1,141 @@
 var cluster = require('cluster');
 
-if (cluster.isMaster) {
+var isPrimary = (cluster.isPrimary !== undefined ? cluster.isPrimary : cluster.isMaster);
+
+if (isPrimary) {
   const isWinOS = process.platform == 'win32';
-  const instances = (process.argv[2] != null && process.argv[2] != '' && !isNaN(process.argv[2]) && Number.isInteger(parseFloat(process.argv[2])) ? parseInt(process.argv[2]) : require('os').cpus().length);
+  const instances = (process.argv[2] != null && process.argv[2] != '' && !isNaN(process.argv[2]) && Number.isInteger(parseFloat(process.argv[2])) ? Math.max(1, parseInt(process.argv[2], 10)) : require('os').cpus().length);
+  const MAX_RESTARTS_IN_WINDOW = 5;
+  const RESTART_WINDOW_MS = 60000;
+  const SHUTDOWN_TIMEOUT_MS = 10000;
+
+  let isShuttingDown = false;
+  let isRestarting = false;
+  let waitingTimer = null;
+  let restartTimestamps = [];
 
   console.log('Starting cluster with pid: ' + process.pid);
 
   function startWorkers() {
-    // create worker instances
     for (var i = 0; i < instances; i += 1)
       cluster.fork();
   }
 
-  function killAllWorkers(isRestart) {
-    // send kill cmd to all workers
+  function killAllWorkers(signal) {
+    const sig = signal || 'SIGTERM';
     for (var id in cluster.workers) {
+      const worker = cluster.workers[id];
+      if (!worker || !worker.process || worker.process.killed)
+        continue;
+
       console.log('Worker (' + id + ') shutting down...');
 
-      if (!isWinOS || isRestart) {
-        // only kill the worker if not on windows (otherwise an error is displayed) or if the cluster is being restarted
-        process.kill(cluster.workers[id]['process']['pid'], 'SIGINT');
-      }
-    }
-  }
-
-  function waitForWorkerShutdown(isRestart) {
-    if (Object.keys(cluster.workers).length > 0) {
-      // continue waiting since worker threads are still open
-      setTimeout(waitForWorkerShutdown, 100, isRestart);
-    } else {
-      // all worker threads have closed
-      // check if the cluster process should stop or if the workers should be restarted
-      if (isRestart) {
-        // start new worker threads
-        startWorkers();
-      } else {
-        // exit the master process
-        
-        if (isWinOS) {
-          // command line in windows doesn't seem to release itself
-          // show a message that the app has finished
-          console.log('The application is now safe to close');
+      if (!isWinOS || isRestarting) {
+        try {
+          process.kill(worker.process.pid, sig);
+        } catch (err) {
+          if (!err || err.code !== 'ESRCH')
+            console.warn('Failed to signal worker (' + id + '):', err);
         }
-
-        process.exit(0);
       }
     }
   }
 
-  // ensure workers exit cleanly
-  process.on('SIGINT', () => {
-    console.log('Cluster shutting down..');
+  function waitForWorkerShutdown(restartAfter, startedAt) {
+    if (waitingTimer != null) {
+      clearTimeout(waitingTimer);
+      waitingTimer = null;
+    }
 
-    // send kill cmd to all workers
-    killAllWorkers(false);
+    const activeWorkers = Object.keys(cluster.workers);
+    const elapsed = Date.now() - startedAt;
 
-    // wait for workers to stop
-    waitForWorkerShutdown(false);
-  });
+    if (activeWorkers.length > 0 && elapsed < SHUTDOWN_TIMEOUT_MS) {
+      waitingTimer = setTimeout(waitForWorkerShutdown, 100, restartAfter, startedAt);
+      return;
+    }
+
+    if (activeWorkers.length > 0) {
+      console.warn('Workers did not exit within ' + SHUTDOWN_TIMEOUT_MS + 'ms; forcing termination.');
+      for (const id of activeWorkers) {
+        const worker = cluster.workers[id];
+        if (worker && worker.process) {
+          try {
+            process.kill(worker.process.pid, 'SIGKILL');
+          } catch (err) {
+            if (!err || err.code !== 'ESRCH')
+              console.warn('Failed to force-kill worker (' + id + '):', err);
+          }
+        }
+      }
+    }
+
+    if (restartAfter && !isShuttingDown) {
+      isRestarting = false;
+      startWorkers();
+    } else {
+      if (isWinOS)
+        console.log('The application is now safe to close');
+      process.exit(0);
+    }
+  }
+
+  function initiateShutdown(signalName) {
+    if (isShuttingDown)
+      return;
+    isShuttingDown = true;
+    isRestarting = false;
+    console.log('Cluster shutting down (' + signalName + ')..');
+    killAllWorkers('SIGTERM');
+    waitForWorkerShutdown(false, Date.now());
+  }
+
+  function initiateRestart() {
+    if (isShuttingDown || isRestarting)
+      return;
+    isRestarting = true;
+    console.log('Cluster restarting..');
+    killAllWorkers('SIGTERM');
+    waitForWorkerShutdown(true, Date.now());
+  }
+
+  process.on('SIGINT', () => initiateShutdown('SIGINT'));
+  process.on('SIGTERM', () => initiateShutdown('SIGTERM'));
 
   startWorkers();
 
-  // listen for dying workers
+  // listen for dying workers with restart backoff/cap to prevent fork-bombs
   cluster.on('exit', function (worker, code, signal) {
-    if (worker['process']['exitCode'] === 0) {
-      console.log('Worker (' + worker['id'] + ') shutdown complete');
-    } else if (signal != 'SIGINT' && worker['process']['exitCode'] !== 0 && worker['process']['exitCode'] !== 999 && worker.exitedAfterDisconnect !== true) {
-      console.log('Cluster restarting...');
-      cluster.fork();
+    if (isShuttingDown || isRestarting || worker.exitedAfterDisconnect === true) {
+      console.log('Worker (' + worker.id + ') shutdown complete');
+      return;
     }
+
+    if (code === 0 || code === 999 || signal === 'SIGINT' || signal === 'SIGTERM') {
+      console.log('Worker (' + worker.id + ') shutdown complete');
+      return;
+    }
+
+    const now = Date.now();
+    restartTimestamps = restartTimestamps.filter((ts) => now - ts < RESTART_WINDOW_MS);
+    if (restartTimestamps.length >= MAX_RESTARTS_IN_WINDOW) {
+      console.error('Worker crash loop detected (' + restartTimestamps.length + ' restarts within ' + RESTART_WINDOW_MS + 'ms); not restarting.');
+      return;
+    }
+
+    const backoffMs = Math.min(5000, 500 * Math.pow(2, restartTimestamps.length));
+    restartTimestamps.push(now);
+    console.log('Worker (' + worker.id + ') exited unexpectedly (code=' + code + ', signal=' + signal + '); restarting in ' + backoffMs + 'ms...');
+    setTimeout(() => {
+      if (!isShuttingDown && !isRestarting)
+        cluster.fork();
+    }, backoffMs);
   });
 
   // listen for the restart cmd
-  cluster.on('message', function (data, msg) {
-      // check if this was the restart cmd
-      if (msg != null && msg == 'restart') {
-        console.log('Cluster restarting..');
-
-        // send kill cmd to all workers
-        killAllWorkers(true);
-
-        // wait for workers to stop
-        waitForWorkerShutdown(true);
-      }
+  cluster.on('message', function (worker, msg) {
+    if (msg != null && msg === 'restart')
+      initiateRestart();
   });
 } else
   require('./instance');

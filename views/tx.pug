@@ -57,13 +57,20 @@ block content
             th.text-center #{settings.localization.confirmations}
             th.text-center #{settings.localization.timestamp}
         tbody
-          - var confirms = (blockcount - tx.blockindex + 1);
+          - var isUnconfirmed = (tx.unconfirmed === true || tx.blockindex == null || tx.blockindex < 0 || tx.blockhash == null || tx.blockhash == '-');
+          - var confirms = (isUnconfirmed ? 0 : Math.max(0, blockcount - tx.blockindex + 1));
           tr
             td.text-center.d-table-cell.d-md-none
-              a(href='/block/' + tx.blockhash)
-                span.fa-regular.fa-eye(data-bs-toggle='tooltip', data-bs-placement='top', title=settings.localization.view_block)
+              if isUnconfirmed
+                span.fa-regular.fa-clock(data-bs-toggle='tooltip', data-bs-placement='top', title='Unconfirmed')
+              else
+                a(href='/block/' + tx.blockhash)
+                  span.fa-regular.fa-eye(data-bs-toggle='tooltip', data-bs-placement='top', title=settings.localization.view_block)
             td.d-none.d-md-table-cell
-              a.breakWord(href='/block/' + tx.blockhash) #{tx.blockhash}
+              if isUnconfirmed
+                span.text-muted Unconfirmed (mempool)
+              else
+                a.breakWord(href='/block/' + tx.blockhash) #{tx.blockhash}
             if settings.transaction_page.show_extracted_by == true && extracted_by_addresses != null && extracted_by_addresses.length > 0
               td.text-center
                 each address in extracted_by_addresses

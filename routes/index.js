@@ -56,16 +56,22 @@ function send_block_data(res, block, txs, title_text, orphan) {
 
 function finalize_send_block_data(res, block, txs, title_text, orphan, extracted_by_addresses) {
   if (block) {
-    block.difficulty = lib.format_decimal_string(new Decimal(block.difficulty.toString()), { minFractionDigits: 4, maxFractionDigits: 4 });
-    block.size = lib.format_decimal_string(new Decimal(block.size.toString()).div('1024'), { minFractionDigits: 2, maxFractionDigits: 2 });
+    const diffVal = (block.difficulty != null && !isNaN(Number(block.difficulty.toString()))) ? block.difficulty.toString() : '0';
+    const sizeVal = (block.size != null && !isNaN(Number(block.size.toString()))) ? block.size.toString() : '0';
+    block.difficulty = lib.format_decimal_string(new Decimal(diffVal), { minFractionDigits: 4, maxFractionDigits: 4 });
+    block.size = lib.format_decimal_string(new Decimal(sizeVal).div('1024'), { minFractionDigits: 2, maxFractionDigits: 2 });
   }
 
-  txs.forEach(function (tx) {
+  const safeTxs = Array.isArray(txs) ? txs : [];
+  safeTxs.forEach(function (tx) {
+    if (!tx)
+      return;
+    const totalVal = (tx.total != null) ? tx.total.toString() : '0';
     // add a fixed value for display
-    if (tx.vout.length > 0)
-      tx['totalFixed'] = lib.format_decimal_string(new Decimal(tx.total.toString()).div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
+    if (Array.isArray(tx.vout) && tx.vout.length > 0)
+      tx['totalFixed'] = lib.format_decimal_string(new Decimal(totalVal).div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
     else
-      tx['totalFixed'] = lib.format_decimal_string(new Decimal(tx.total.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+      tx['totalFixed'] = lib.format_decimal_string(new Decimal(totalVal), { minFractionDigits: 2, maxFractionDigits: 8 });
   });
 
   res.render(
@@ -75,8 +81,8 @@ function finalize_send_block_data(res, block, txs, title_text, orphan, extracted
       block: block,
       orphan: orphan,
       confirmations: settings.shared_pages.confirmations,
-      txs: txs,
-      extracted_by_addresses: extracted_by_addresses,
+      txs: safeTxs,
+      extracted_by_addresses: Array.isArray(extracted_by_addresses) ? extracted_by_addresses : [],
       showSync: db.check_show_sync_message(),
       customHash: get_custom_hash(),
       styleHash: get_style_hash(),
@@ -208,7 +214,7 @@ function get_last_updated_date(show_last_updated, last_updated_field, cb) {
     // lookup the stats record
     db.get_stats(settings.coin.name, function (stats) {
       // return the last updated date
-      return cb(stats[last_updated_field]);
+      return cb(stats && stats[last_updated_field] != null ? stats[last_updated_field] : null);
     });
   } else {
     return cb(null);
@@ -314,30 +320,52 @@ function route_get_tx(res, txid) {
               lib.prepare_vout(rtx.vout, rtx.txid, vin, ((!settings.blockchain_specific.zksnarks.enabled || typeof rtx.vjoinsplit === 'undefined' || rtx.vjoinsplit == null) ? [] : rtx.vjoinsplit), function(rvout, rvin, tx_type_vout) {
                 const total = lib.calculate_total(rvout);
 
-                if (!rtx.confirmations > 0) {
-                  lib.get_block(rtx.blockhash, function(block) {
-                    if (block && block != `${settings.localization.ex_error}: ${settings.localization.check_console}`) {
-                      var utx = {
-                        txid: rtx.txid,
-                        vin: rvin,
-                        vout: rvout,
-                        total: total.toFixed(8),
-                        timestamp: (rtx.time == null ? block.time : rtx.time),
-                        blockhash: (rtx.blockhash == null ? '-' : rtx.blockhash),
-                        blockindex: block.height
-                      };
+                const confirmationsNum = Number(rtx.confirmations || 0);
+                if (confirmationsNum <= 0) {
+                  if (rtx.blockhash) {
+                    lib.get_block(rtx.blockhash, function(block) {
+                      if (block && block != `${settings.localization.ex_error}: ${settings.localization.check_console}`) {
+                        var utx = {
+                          txid: rtx.txid,
+                          vin: rvin,
+                          vout: rvout,
+                          total: total.toFixed(8),
+                          timestamp: (rtx.time == null ? block.time : rtx.time),
+                          blockhash: (rtx.blockhash == null ? '-' : rtx.blockhash),
+                          blockindex: block.height
+                        };
 
-                      if (settings.claim_address_page.enabled == true) {
-                        db.populate_claim_address_names(utx, function(utx) {
+                        if (settings.claim_address_page.enabled == true) {
+                          db.populate_claim_address_names(utx, function(utx) {
+                            send_tx_data(res, utx, (block.height - 1), true);
+                          });
+                        } else
                           send_tx_data(res, utx, (block.height - 1), true);
-                        });
-                      } else
-                        send_tx_data(res, utx, (block.height - 1), true);
-                    } else {
-                      // cannot load tx
-                      route_get_txlist(res, 'Transaction not found: ' + txid);
-                    }
-                  });
+                      } else {
+                        // cannot load tx
+                        route_get_txlist(res, 'Transaction not found: ' + txid);
+                      }
+                    });
+                  } else {
+                    // unconfirmed mempool transaction (no blockhash yet)
+                    var mempoolTx = {
+                      txid: rtx.txid,
+                      vin: rvin,
+                      vout: rvout,
+                      total: total.toFixed(8),
+                      timestamp: (rtx.time == null ? Math.floor(Date.now() / 1000) : rtx.time),
+                      blockhash: '-',
+                      blockindex: -1,
+                      unconfirmed: true
+                    };
+
+                    if (settings.claim_address_page.enabled == true) {
+                      db.populate_claim_address_names(mempoolTx, function(populated) {
+                        send_tx_data(res, populated, -1, null);
+                      });
+                    } else
+                      send_tx_data(res, mempoolTx, -1, null);
+                  }
                 } else {
                   // check if blockheight exists
                   if (!rtx.blockheight && rtx.blockhash) {
@@ -560,50 +588,58 @@ router.get('/markets/:market/:coin_symbol/:pair_symbol', function(req, res) {
           if (marketdata.data != null) {
             // check and fix data for display
             if (marketdata.data.summary != null) {
-              if (marketdata.data.summary.high != null)
-                marketdata.data.summary.high = lib.format_decimal_string(new Decimal(marketdata.data.summary.high.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+              const summary = marketdata.data.summary;
+              const rawLast = summary.last;
+              const rawPrev = summary.prev;
+              const rawChange = summary.change;
 
-              if (marketdata.data.summary.low != null)
-                marketdata.data.summary.low = lib.format_decimal_string(new Decimal(marketdata.data.summary.low.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+              if (summary.high != null)
+                summary.high = lib.format_decimal_string(new Decimal(summary.high.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
 
-              if (marketdata.data.summary.volume != null)
-                marketdata.data.summary.volume = lib.format_decimal_string(new Decimal(marketdata.data.summary.volume.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+              if (summary.low != null)
+                summary.low = lib.format_decimal_string(new Decimal(summary.low.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
 
-              if (marketdata.data.summary.volume_btc != null)
-                marketdata.data.summary.volume_btc = lib.format_decimal_string(new Decimal(marketdata.data.summary.volume_btc.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+              if (summary.volume != null)
+                summary.volume = lib.format_decimal_string(new Decimal(summary.volume.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
 
-              if (marketdata.data.summary.bid != null)
-                marketdata.data.summary.bid = lib.format_decimal_string(new Decimal(marketdata.data.summary.bid.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+              if (summary.volume_btc != null)
+                summary.volume_btc = lib.format_decimal_string(new Decimal(summary.volume_btc.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
 
-              if (marketdata.data.summary.ask != null)
-                marketdata.data.summary.ask = lib.format_decimal_string(new Decimal(marketdata.data.summary.ask.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+              if (summary.bid != null)
+                summary.bid = lib.format_decimal_string(new Decimal(summary.bid.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
 
-              if (marketdata.data.summary.last != null)
-                marketdata.data.summary.last = lib.format_decimal_string(new Decimal(marketdata.data.summary.last.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+              if (summary.ask != null)
+                summary.ask = lib.format_decimal_string(new Decimal(summary.ask.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
 
-              if (marketdata.data.summary.prev != null)
-                marketdata.data.summary.prev = lib.format_decimal_string(new Decimal(marketdata.data.summary.prev.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+              if (rawLast != null)
+                summary.last = lib.format_decimal_string(new Decimal(rawLast.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+
+              if (rawPrev != null)
+                summary.prev = lib.format_decimal_string(new Decimal(rawPrev.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
 
               if (
-                marketdata.data.summary.change != null ||
-                (
-                  marketdata.data.summary.last != null &&
-                  marketdata.data.summary.prev != null
-                )
+                rawChange != null ||
+                (rawLast != null && rawPrev != null)
               ) {
-                if (marketdata.data.summary.change != null) {
-                  if (marketdata.data.summary.change == '' || marketdata.data.summary.change == '-')
-                    marketdata.data.summary.change = '0.00';
-                  else
-                    marketdata.data.summary.change = lib.format_decimal_string(new Decimal(marketdata.data.summary.change.toString()), { minFractionDigits: 2, maxFractionDigits: 2 });
-
-                  marketdata.data.summary.change_num = new Decimal(marketdata.data.summary.change.toString()).toNumber();
-                } else if (marketdata.data.summary.last != 0) {
-                  marketdata.data.summary.change = lib.format_decimal_string(new Decimal('100').minus(new Decimal(marketdata.data.summary.prev.toString()).div(marketdata.data.summary.last.toString()).times('100')), { minFractionDigits: 2, maxFractionDigits: 2 });
-                  marketdata.data.summary.change_num = new Decimal('100').minus(new Decimal(marketdata.data.summary.prev.toString()).div(marketdata.data.summary.last.toString()).times('100')).toNumber();
+                if (rawChange != null) {
+                  if (rawChange == '' || rawChange == '-') {
+                    summary.change = '0.00';
+                    summary.change_num = 0;
+                  } else {
+                    const changeDec = new Decimal(rawChange.toString());
+                    summary.change = lib.format_decimal_string(changeDec, { minFractionDigits: 2, maxFractionDigits: 2 });
+                    summary.change_num = changeDec.toNumber();
+                  }
                 } else {
-                  marketdata.data.summary.change = lib.format_decimal_string(new Decimal('0'), { minFractionDigits: 2, maxFractionDigits: 2 });
-                  marketdata.data.summary.change_num = 0;
+                  const lastDec = new Decimal(rawLast.toString());
+                  if (!lastDec.isZero()) {
+                    const changeDec = new Decimal('100').minus(new Decimal(rawPrev.toString()).div(lastDec).times('100'));
+                    summary.change = lib.format_decimal_string(changeDec, { minFractionDigits: 2, maxFractionDigits: 2 });
+                    summary.change_num = changeDec.toNumber();
+                  } else {
+                    summary.change = lib.format_decimal_string(new Decimal('0'), { minFractionDigits: 2, maxFractionDigits: 2 });
+                    summary.change_num = 0;
+                  }
                 }
               }
             }
@@ -685,16 +721,20 @@ router.get('/richlist', function(req, res) {
   if (settings.richlist_page.enabled == true) {
     db.get_stats(settings.coin.name, function (stats) {
       db.get_richlist(settings.coin.name, function(richlist) {
-        if (richlist) {
+        if (richlist && stats) {
+          const supplyDec = (stats.supply != null) ? new Decimal(stats.supply.toString()) : new Decimal('0');
+          const hasPositiveSupply = supplyDec.gt(0);
+
           db.get_distribution(richlist, stats, function(distribution) {
             // fix balance data for display
-            richlist.balance.forEach((balance) => {
-              balance.balanceFixed = lib.format_decimal_string(new Decimal(balance.balance.toString()).div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
-              balance.percentFixed = lib.format_decimal_string(new Decimal(balance.balance.toString()).div(100000000).div(stats.supply.toString()).mul(100), { minFractionDigits: 2, maxFractionDigits: 2 });
+            (richlist.balance || []).forEach((balance) => {
+              const balDec = new Decimal(balance.balance.toString()).div(100000000);
+              balance.balanceFixed = lib.format_decimal_string(balDec, { minFractionDigits: 2, maxFractionDigits: 8 });
+              balance.percentFixed = lib.format_decimal_string(hasPositiveSupply ? balDec.div(supplyDec).mul(100) : new Decimal('0'), { minFractionDigits: 2, maxFractionDigits: 2 });
             });
 
             // fix received data for display
-            richlist.received.forEach((received) => {
+            (richlist.received || []).forEach((received) => {
               received.receivedFixed = lib.format_decimal_string(new Decimal(received.received.toString()).div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 });
             });
 
@@ -722,11 +762,13 @@ router.get('/richlist', function(req, res) {
 
             // fix burned data for display
             if (richlist.burned != null && richlist.burned.length > 0) {
+              const burnedDec = new Decimal(richlist.burned[0].toString()).div(100000000);
+              const burnedPct = hasPositiveSupply ? burnedDec.div(supplyDec).mul(100) : new Decimal('0');
               burned = {
-                total: new Decimal(richlist.burned[0].toString()).div(100000000),
-                percent: new Decimal(richlist.burned[0].toString()).div(100000000).div(stats.supply.toString()).mul(100),
-                totalFixed: lib.format_decimal_string(new Decimal(richlist.burned[0].toString()).div(100000000), { minFractionDigits: 2, maxFractionDigits: 8 }),
-                percentFixed: lib.format_decimal_string(new Decimal(richlist.burned[0].toString()).div(100000000).div(stats.supply.toString()).mul(100), { minFractionDigits: 2, maxFractionDigits: 2 })
+                total: burnedDec,
+                percent: burnedPct,
+                totalFixed: lib.format_decimal_string(burnedDec, { minFractionDigits: 2, maxFractionDigits: 8 }),
+                percentFixed: lib.format_decimal_string(burnedPct, { minFractionDigits: 2, maxFractionDigits: 2 })
               };
             }
 
@@ -750,7 +792,7 @@ router.get('/richlist', function(req, res) {
                 received: richlist.received,
                 burned: burned,
                 stats: stats,
-                address_count: (settings.richlist_page.wealth_distribution.show_address_count == true ? lib.format_decimal_string(new Decimal(stats.address_count.toString()), { minFractionDigits: 0, maxFractionDigits: 0 }) : 0),
+                address_count: (settings.richlist_page.wealth_distribution.show_address_count == true && stats.address_count != null ? lib.format_decimal_string(new Decimal(stats.address_count.toString()), { minFractionDigits: 0, maxFractionDigits: 0 }) : 0),
                 dista: distribution.t_1_25,
                 distb: distribution.t_26_50,
                 distc: distribution.t_51_75,
@@ -891,7 +933,7 @@ router.get('/reward', function(req, res) {
             stats: stats,
             heavy: heavy,
             votes: votes,
-            last_updated: (settings.blockchain_specific.heavycoin.reward_page.page_header.show_last_updated == true ? stats.reward_last_updated : null),
+            last_updated: (settings.blockchain_specific.heavycoin.reward_page.page_header.show_last_updated == true && stats ? stats.reward_last_updated : null),
             showSync: db.check_show_sync_message(),
             customHash: get_custom_hash(),
             styleHash: get_style_hash(),
@@ -953,7 +995,17 @@ router.get('/orphans', function(req, res) {
 
 router.post('/search', function(req, res) {
   if (settings.shared_pages.page_header.search.enabled == true) {
-    var query = req.body.search.trim();
+    const body = (req.body && typeof req.body === 'object') ? req.body : {};
+    if (typeof body.search !== 'string') {
+      res.status(400);
+      route_get_txlist(res, 'Search query is missing or invalid');
+      return;
+    }
+    var query = body.search.trim();
+    if (query.length === 0) {
+      route_get_txlist(res, 'Search query is missing or invalid');
+      return;
+    }
 
     if (query.length == 64) {
       if (query == settings.transaction_page.genesis_tx)
@@ -1002,18 +1054,26 @@ router.post('/search', function(req, res) {
 });
 
 router.get('/qr/:string', function(req, res) {
-  if (req.params.string) {
-    const qr = require('qr-image');
+  const input = req.params.string;
+  if (!input || input.length > 256) {
+    res.status(400).end('Invalid QR code input');
+    return;
+  }
 
-    var address = qr.image(req.params.string, {
+  try {
+    const qr = require('qr-image');
+    const qrPng = qr.imageSync(input, {
       type: 'png',
       size: 4,
       margin: 1,
       ec_level: 'M'
     });
 
-    res.type('png');
-    address.pipe(res);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.type('png').send(qrPng);
+  } catch (err) {
+    console.error('QR generation failed:', err);
+    res.status(500).end('Failed to generate QR code');
   }
 });
 

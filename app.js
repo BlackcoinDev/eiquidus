@@ -9,9 +9,11 @@ var express = require('express'),
     lib = require('./lib/explorer'),
     db = require('./lib/database'),
     security = require('./lib/security'),
+    ratelimit = require('./lib/ratelimit'),
     package_metadata = require('./package.json');
 var app = express();
 app.locals.safeJson = security.safeJson;
+app.set('trust proxy', settings.webserver.trust_proxy === undefined ? false : settings.webserver.trust_proxy);
 var apiAccessList = [];
 var viewPaths = [path.join(__dirname, 'views')]
 var pluginRoutes = [];
@@ -97,8 +99,12 @@ if (settings.webserver.tls.enabled == true && settings.webserver.tls.always_redi
 if (settings.webserver.cors.enabled == true) {
   app.use(function(req, res, next) {
     res.header("Access-Control-Allow-Origin", settings.webserver.cors.corsorigin);
-    res.header('Access-Control-Allow-Methods', 'DELETE, PUT, GET, POST');
+    res.header('Access-Control-Allow-Methods', 'DELETE, PUT, GET, POST, OPTIONS');
     res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept");
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
     next();
   });
 }
@@ -210,6 +216,23 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'public')));
+
+// per-worker sliding-window rate limiting for public /api/* and expensive /ext/* routes
+if (settings.webserver.rate_limit && settings.webserver.rate_limit.enabled === true) {
+  const apiRateLimiter = ratelimit.createSlidingWindowMiddleware({
+    windowMs: settings.webserver.rate_limit.window_ms,
+    maxRequests: settings.webserver.rate_limit.max_requests
+  });
+  app.use('/api', apiRateLimiter);
+  app.use([
+    '/ext/getmasternoderewards',
+    '/ext/getmasternoderewardstotal',
+    '/ext/getlasttxs',
+    '/ext/getaddresstxs',
+    '/ext/getdistribution',
+    '/ext/getorphanlist'
+  ], apiRateLimiter);
+}
 
 // routes
 app.use('/api', nodeapi.app);
@@ -571,7 +594,7 @@ app.use('/ext/gettx/:txid', function(req, res) {
               lib.prepare_vout(rtx.vout, rtx.txid, vin, ((typeof rtx.vjoinsplit === 'undefined' || rtx.vjoinsplit == null) ? [] : rtx.vjoinsplit), function(rvout, rvin, tx_type_vout) {
                 const total = lib.calculate_total(rvout);
 
-                if (!rtx.confirmations > 0) {
+                if (Number(rtx.confirmations || 0) <= 0) {
                   var utx = {
                     txid: rtx.txid,
                     vin: rvin,
@@ -582,7 +605,7 @@ app.use('/ext/gettx/:txid', function(req, res) {
                     blockindex: -1
                   };
 
-                  res.send({ active: 'tx', tx: utx, confirmations: rtx.confirmations, blockcount:-1});
+                  res.send({ active: 'tx', tx: utx, confirmations: Number(rtx.confirmations || 0), blockcount: -1 });
                 } else {
                   var utx = {
                     txid: rtx.txid,
@@ -628,13 +651,17 @@ app.use('/ext/getdistribution', function(req, res) {
   if (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getdistribution.enabled == true) {
     db.get_richlist(settings.coin.name, function(richlist) {
       db.get_stats(settings.coin.name, function(stats) {
+        if (!richlist || !stats) {
+          res.status(503).json({ error: 'distribution data unavailable' });
+          return;
+        }
         db.get_distribution(richlist, stats, function(dist) {
           res.send(dist);
         });
       });
     });
   } else
-    res.end(settings.localization.method_disabled);
+    res.status(403).end(settings.localization.method_disabled);
 });
 
 app.use('/ext/getcurrentprice', function(req, res) {
@@ -849,6 +876,26 @@ function get_connection_and_block_counts(get_data, cb) {
     return cb(null, null);
 }
 
+function safeDecimal(value) {
+  if (value == null || value === '' || value === '-' || Array.isArray(value))
+    return new Decimal('0');
+  if (typeof value === 'object') {
+    const isDecimal128 = value._bsontype === 'Decimal128';
+    const isDecimalJs = typeof Decimal.isDecimal === 'function' && Decimal.isDecimal(value);
+    if (!isDecimal128 && !isDecimalJs && (typeof value.toString !== 'function' || value.toString === Object.prototype.toString))
+      return new Decimal('0');
+  }
+  try {
+    const str = value.toString().trim();
+    if (str === '' || str === '-' || str === '[object Object]')
+      return new Decimal('0');
+    const dec = new Decimal(str);
+    return dec.isFinite() ? dec : new Decimal('0');
+  } catch {
+    return new Decimal('0');
+  }
+}
+
 app.use('/ext/getsummary', function(req, res) {
   const split = req.path.split('/').filter(function(v) { return v; });
   const isInternal = (split.length > 0 && split[0] == 'internal');
@@ -877,21 +924,31 @@ app.use('/ext/getsummary', function(req, res) {
               lib.get_difficulty(function(difficulty) {
                 let difficultyHybrid = '';
 
-                if (difficulty && difficulty['proof-of-work']) {
-                  if (settings.shared_pages.difficulty == 'Hybrid') {
-                    difficultyHybrid = 'POS: ' + (isInternal ? lib.format_decimal_string(new Decimal(difficulty['proof-of-stake'].toString()), { minFractionDigits: 2, maxFractionDigits: 8 }) : new Decimal(difficulty['proof-of-stake'].toString()).toString());
-                    difficulty = 'POW: ' + (isInternal ? lib.format_decimal_string(new Decimal(difficulty['proof-of-work'].toString()), { minFractionDigits: 2, maxFractionDigits: 8 }) : new Decimal(difficulty['proof-of-work'].toString()).toString());
-                  } else if (settings.shared_pages.difficulty == 'POW')
-                    difficulty = (isInternal ? lib.format_decimal_string(new Decimal(difficulty['proof-of-work'].toString()), { minFractionDigits: 2, maxFractionDigits: 8 }) : new Decimal(difficulty['proof-of-work'].toString()).toString());
-                  else
-                    difficulty = (isInternal ? lib.format_decimal_string(new Decimal(difficulty['proof-of-stake'].toString()), { minFractionDigits: 2, maxFractionDigits: 8 }) : new Decimal(difficulty['proof-of-stake'].toString()).toString());
-                } else if (difficulty != null)
-                  difficulty = (isInternal ? lib.format_decimal_string(new Decimal(difficulty.toString()), { minFractionDigits: 2, maxFractionDigits: 8 }) : new Decimal(difficulty.toString()).toString());
-                else
+                if (difficulty && typeof difficulty === 'object') {
+                  const powDec = safeDecimal(difficulty['proof-of-work']);
+                  const posDec = safeDecimal(difficulty['proof-of-stake']);
+                  if (settings.shared_pages.difficulty == 'Hybrid' && difficulty['proof-of-work'] != null) {
+                    difficultyHybrid = 'POS: ' + (isInternal ? lib.format_decimal_string(posDec, { minFractionDigits: 2, maxFractionDigits: 8 }) : posDec.toString());
+                    difficulty = 'POW: ' + (isInternal ? lib.format_decimal_string(powDec, { minFractionDigits: 2, maxFractionDigits: 8 }) : powDec.toString());
+                  } else if (settings.shared_pages.difficulty == 'POW' && difficulty['proof-of-work'] != null) {
+                    difficulty = (isInternal ? lib.format_decimal_string(powDec, { minFractionDigits: 2, maxFractionDigits: 8 }) : powDec.toString());
+                  } else {
+                    difficulty = (isInternal ? lib.format_decimal_string(posDec, { minFractionDigits: 2, maxFractionDigits: 8 }) : posDec.toString());
+                  }
+                } else if (difficulty != null && difficulty !== '' && difficulty !== '-') {
+                  const diffDec = safeDecimal(difficulty);
+                  difficulty = (isInternal ? lib.format_decimal_string(diffDec, { minFractionDigits: 2, maxFractionDigits: 8 }) : diffDec.toString());
+                } else {
                   difficulty = 0;
+                }
 
-                if (hashrate == `${settings.localization.ex_error}: ${settings.localization.check_console}`)
+                if (hashrate == `${settings.localization.ex_error}: ${settings.localization.check_console}` || hashrate === '-' || hashrate == null || hashrate === '')
                   hashrate = 0;
+
+                const hashrateDec = safeDecimal(hashrate);
+                const supplyDec = safeDecimal(stats && stats.supply);
+                const lastPriceDec = safeDecimal(stats && stats.last_price);
+                const lastUsdPriceDec = safeDecimal(stats && stats.last_usd_price);
 
                 let mn_total = 0;
                 let mn_enabled = 0;
@@ -911,10 +968,10 @@ app.use('/ext/getsummary', function(req, res) {
                 let send_data = {
                   difficulty: (difficulty == null || difficulty == '' ? '-' : difficulty),
                   difficultyHybrid: difficultyHybrid,
-                  supply: new Decimal(stats == null || stats.supply == null ? '0' : stats.supply.toString()).toFixed(),
-                  hashrate: new Decimal(hashrate.toString()).toFixed(),
-                  lastPrice: new Decimal(stats == null || stats.last_price == null ? '0' : stats.last_price.toString()).toFixed(),
-                  lastUSDPrice: new Decimal(stats == null || stats.last_usd_price == null ? '0' : stats.last_usd_price.toString()).toFixed(),
+                  supply: supplyDec.toFixed(),
+                  hashrate: hashrateDec.toFixed(),
+                  lastPrice: lastPriceDec.toFixed(),
+                  lastUSDPrice: lastUsdPriceDec.toFixed(),
                   connections: (connections ? connections : '-'),
                   blockcount: (blockcount ? blockcount : '-'),
                   masternodeCountOnline: (masternodestotal && mn_enabled != 0 ? mn_enabled : '-'),
@@ -922,12 +979,12 @@ app.use('/ext/getsummary', function(req, res) {
                 };
 
                 if (isInternal) {
-                  send_data.marketcap = lib.format_decimal_string(new Decimal(new Decimal(send_data.lastPrice.toString()).toFixed(8)).mul(send_data.supply), { minFractionDigits: 2, maxFractionDigits: 8 });
-                  send_data.usdMarketcap = lib.format_decimal_string(new Decimal(new Decimal(send_data.lastUSDPrice.toString()).toFixed(8)).mul(send_data.supply), { minFractionDigits: 2, maxFractionDigits: 8 });
-                  send_data.lastPrice = lib.format_decimal_string(new Decimal(send_data.lastPrice.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
-                  send_data.lastUSDPrice = lib.format_decimal_string(new Decimal(send_data.lastUSDPrice.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
-                  send_data.supply = lib.format_decimal_string(new Decimal(new Decimal(send_data.supply.toString()).toFixed(0)), { minFractionDigits: 0, maxFractionDigits: 0 });
-                  send_data.hashrate = lib.format_decimal_string(new Decimal(hashrate.toString()), { minFractionDigits: 2, maxFractionDigits: 8 });
+                  send_data.marketcap = lib.format_decimal_string(new Decimal(lastPriceDec.toFixed(8)).mul(supplyDec), { minFractionDigits: 2, maxFractionDigits: 8 });
+                  send_data.usdMarketcap = lib.format_decimal_string(new Decimal(lastUsdPriceDec.toFixed(8)).mul(supplyDec), { minFractionDigits: 2, maxFractionDigits: 8 });
+                  send_data.lastPrice = lib.format_decimal_string(lastPriceDec, { minFractionDigits: 2, maxFractionDigits: 8 });
+                  send_data.lastUSDPrice = lib.format_decimal_string(lastUsdPriceDec, { minFractionDigits: 2, maxFractionDigits: 8 });
+                  send_data.supply = lib.format_decimal_string(new Decimal(supplyDec.toFixed(0)), { minFractionDigits: 0, maxFractionDigits: 0 });
+                  send_data.hashrate = lib.format_decimal_string(hashrateDec, { minFractionDigits: 2, maxFractionDigits: 8 });
                 }
 
                 res.send(send_data);
@@ -995,10 +1052,27 @@ app.use('/ext/getmasternodelist', function(req, res) {
 app.use('/ext/getmasternoderewards/:hash/:since', function(req, res) {
   // check if the getmasternoderewards api is enabled
   if (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getmasternoderewards.enabled == true) {
-    db.get_masternode_rewards(req.params.hash, req.params.since, function(rewards) {
+    const normalizedHash = security.normalizeAddressQuery(req.params.hash, { allowSpecial: false });
+    const sinceStr = String(req.params.since || '');
+    const sinceNum = /^\d+$/.test(sinceStr) ? Number(sinceStr) : NaN;
+    if (!normalizedHash || !Number.isSafeInteger(sinceNum) || sinceNum < 0) {
+      res.status(400).json({ error: 'Invalid hash or since parameter' });
+      return;
+    }
+
+    const maxItems = (settings.api_page.public_apis.ext.getmasternoderewards && Number.isInteger(settings.api_page.public_apis.ext.getmasternoderewards.max_items_per_query) && settings.api_page.public_apis.ext.getmasternoderewards.max_items_per_query > 0)
+      ? settings.api_page.public_apis.ext.getmasternoderewards.max_items_per_query
+      : 500;
+
+    db.get_masternode_rewards(normalizedHash, sinceNum, function(rewards) {
       if (rewards != null) {
+        // db layer fetches maxItems + 1 so exact-cap results are distinguishable from real truncation
+        const truncated = rewards.length > maxItems;
+        if (truncated)
+          rewards = rewards.slice(0, maxItems);
+
         // loop through the tx list to fix vout values and remove unnecessary data such as the always empty vin array and the mongo _id and __v keys
-        for (i = 0; i < rewards.length; i++) {
+        for (let i = 0; i < rewards.length; i++) {
           // remove unnecessary data keys
           delete rewards[i]['vin'];
           delete rewards[i]['_id'];
@@ -1008,29 +1082,41 @@ app.use('/ext/getmasternoderewards/:hash/:since', function(req, res) {
           rewards[i]['vout']['amount'] = new Decimal(rewards[i]['vout']['amount'].toString()).div(100000000).toString();
         }
 
+        res.setHeader('X-Result-Limit', String(maxItems));
+        if (truncated)
+          res.setHeader('X-Result-Truncated', 'true');
+
         // return list of masternode rewards
         res.json(rewards);
       } else
-        res.send({error: "failed to retrieve masternode rewards", hash: req.params.hash, since: req.params.since});
+        res.status(500).send({error: "failed to retrieve masternode rewards", hash: normalizedHash, since: sinceNum});
     });
   } else
-    res.end(settings.localization.method_disabled);
+    res.status(403).end(settings.localization.method_disabled);
 });
 
 // returns the total masternode rewards received for a single masternode address from a specific block height
 app.use('/ext/getmasternoderewardstotal/:hash/:since', function(req, res) {
   // check if the getmasternoderewardstotal api is enabled
   if (settings.api_page.enabled == true && settings.api_page.public_apis.ext.getmasternoderewardstotal.enabled == true) {
-    db.get_masternode_rewards_totals(req.params.hash, req.params.since, function(total_rewards) {
+    const normalizedHash = security.normalizeAddressQuery(req.params.hash, { allowSpecial: false });
+    const sinceStr = String(req.params.since || '');
+    const sinceNum = /^\d+$/.test(sinceStr) ? Number(sinceStr) : NaN;
+    if (!normalizedHash || !Number.isSafeInteger(sinceNum) || sinceNum < 0) {
+      res.status(400).json({ error: 'Invalid hash or since parameter' });
+      return;
+    }
+
+    db.get_masternode_rewards_totals(normalizedHash, sinceNum, function(total_rewards) {
       if (total_rewards != null) {
         // return the total of masternode rewards
         res.setHeader('content-type', 'text/plain');
         res.end(total_rewards.toFixed(8));
       } else
-        res.send({error: "failed to retrieve masternode rewards", hash: req.params.hash, since: req.params.since});
+        res.status(500).send({error: "failed to retrieve masternode rewards", hash: normalizedHash, since: sinceNum});
     });
   } else
-    res.end(settings.localization.method_disabled);
+    res.status(403).end(settings.localization.method_disabled);
 });
 
 // get the list of orphans from local collection
@@ -1330,52 +1416,114 @@ app.use(function(req, res, next) {
     next(err);
 });
 
-// error handler - will print stacktrace when in development mode, otherwise no stacktraces will be leaked to the user
+// error handler - will print stacktrace when in development mode, otherwise no stacktraces or internal error details are leaked
 app.use(function(err, req, res, next) {
-  res.status(err.status || 500);
+  if (res.headersSent)
+    return next(err);
+
+  const status = (err && Number.isInteger(err.status)) ? err.status : 500;
+  const isDev = (app.get('env') === 'development');
+  res.status(status);
   res.render('error', {
-    message: err.message,
-    error: (app.get('env') === 'development' ? err : {})
+    message: (isDev || status < 500) ? (err && err.message ? err.message : 'Error') : 'Internal Server Error',
+    error: isDev ? err : {}
   });
 });
 
-// determine if tls features should be enabled
-if (settings.webserver.tls.enabled == true) {
-  function readCertsSync() {
-    var tls_options = {};
+let tlsServer = null;
+let tlsWatcher = null;
+let tlsRefreshTimer = null;
 
-    try {
-      tls_options = {
-        key: db.fs.readFileSync(settings.webserver.tls.key_file),
-        cert: db.fs.readFileSync(settings.webserver.tls.cert_file),
-        ca: db.fs.readFileSync(settings.webserver.tls.chain_file)
-      };
-    } catch(e) {
-      console.warn('There was a problem reading tls certificates. Check that the certificate, chain and key paths are correct.');
-    }
+function readCertsSync() {
+  try {
+    const key = db.fs.readFileSync(settings.webserver.tls.key_file);
+    const cert = db.fs.readFileSync(settings.webserver.tls.cert_file);
+    const ca = settings.webserver.tls.chain_file
+      ? db.fs.readFileSync(settings.webserver.tls.chain_file)
+      : undefined;
+    return ca ? { key, cert, ca } : { key, cert };
+  } catch (e) {
+    console.warn('There was a problem reading tls certificates. Check that the certificate, chain and key paths are correct:', e && e.message ? e.message : e);
+    return null;
+  }
+}
 
-    return tls_options;
+function reloadTlsContext(server, certReader) {
+  const reader = (typeof certReader === 'function') ? certReader : readCertsSync;
+  const nextCerts = reader();
+  if (!nextCerts)
+    return false;
+  try {
+    server.setSecureContext(nextCerts);
+    return true;
+  } catch (err) {
+    console.warn('Failed to reload TLS secure context; keeping previous context:', err && err.message ? err.message : err);
+    return false;
+  }
+}
+
+function startTlsServer() {
+  if (settings.webserver.tls.enabled !== true || tlsServer != null)
+    return tlsServer;
+
+  const initialCerts = readCertsSync();
+  if (!initialCerts) {
+    console.warn('TLS server not started because certificates could not be read.');
+    return null;
   }
 
   const https = require('https');
-  let httpd = https.createServer(readCertsSync(), app).listen(settings.webserver.tls.port);
+  tlsServer = https.createServer(initialCerts, app);
+  tlsServer.on('error', (err) => {
+    console.error('HTTPS server error:', err);
+  });
+  tlsServer.listen(settings.webserver.tls.port);
 
   try {
-    let waitForCertsToRefresh;
-
-    // watch for changes to the certificate directory
-    db.fs.watch(path.dirname(settings.webserver.tls.key_file), () => {
-      clearTimeout(waitForCertsToRefresh);
-
-      // refresh certificates as they are changed on disk
-      waitForCertsToRefresh = setTimeout(() => {
-        httpd.setSecureContext(readCertsSync());
+    tlsWatcher = db.fs.watch(path.dirname(settings.webserver.tls.key_file), () => {
+      clearTimeout(tlsRefreshTimer);
+      tlsRefreshTimer = setTimeout(() => {
+        if (tlsServer)
+          reloadTlsContext(tlsServer);
       }, 1000);
     });
-  } catch(e) {
-    console.warn('There was a problem reading tls certificates. Check that the certificate, chain and key paths are correct.');
+    tlsWatcher.on('error', (err) => {
+      console.warn('TLS certificate watcher error:', err && err.message ? err.message : err);
+    });
+  } catch (e) {
+    console.warn('There was a problem watching tls certificates:', e && e.message ? e.message : e);
+  }
+
+  return tlsServer;
+}
+
+function closeTlsResources() {
+  clearTimeout(tlsRefreshTimer);
+  tlsRefreshTimer = null;
+  if (tlsWatcher) {
+    try {
+      tlsWatcher.close();
+    } catch {
+      // ignore watcher close errors
+    }
+    tlsWatcher = null;
+  }
+  if (tlsServer) {
+    const serverToClose = tlsServer;
+    tlsServer = null;
+    try {
+      if (typeof serverToClose.closeIdleConnections === 'function')
+        serverToClose.closeIdleConnections();
+      serverToClose.close();
+    } catch {
+      // ignore close errors
+    }
   }
 }
+
+app._startTlsServer = startTlsServer;
+app._closeTlsResources = closeTlsResources;
+app._reloadTlsContext = reloadTlsContext;
 
 // get the latest git commit id (if exists)
 exec('git rev-parse HEAD', (err, stdout, stderr) => {

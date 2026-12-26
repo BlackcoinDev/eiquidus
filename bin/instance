@@ -6,22 +6,68 @@ var app = require('../app');
 
 app.set('port', process.env.PORT || settings.webserver.port);
 
+const SHUTDOWN_TIMEOUT_MS = 8000;
+
 db.connect(null, function() {
-  var server = app.listen(app.get('port'), '::', function() {
+  var port = app.get('port');
+  var server = app.listen(port, '::', function() {
     debug('Express server listening on port ' + server.address().port);
   });
 
-  process.on('SIGINT', () => {
-    server.close(() => {
+  var fellBackToIpv4 = false;
+  server.on('error', function(err) {
+    if (!fellBackToIpv4 && err && (err.code === 'EAFNOSUPPORT' || err.code === 'EADDRNOTAVAIL')) {
+      fellBackToIpv4 = true;
+      console.warn('IPv6 bind failed (' + err.code + '); falling back to 0.0.0.0');
+      server = app.listen(port, '0.0.0.0', function() {
+        debug('Express server listening on 0.0.0.0:' + server.address().port);
+      });
+      server.on('error', function(ipv4Err) {
+        console.error('HTTP server error:', ipv4Err);
+        process.exit(1);
+      });
+      return;
+    }
+    console.error('HTTP server error:', err);
+    process.exit(1);
+  });
+
+  if (typeof app._startTlsServer === 'function')
+    app._startTlsServer();
+
+  var shuttingDown = false;
+  function shutdown() {
+    if (shuttingDown)
+      return;
+    shuttingDown = true;
+
+    if (typeof app._closeTlsResources === 'function')
+      app._closeTlsResources();
+
+    var forceTimer = setTimeout(function() {
+      if (typeof server.closeAllConnections === 'function')
+        server.closeAllConnections();
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS);
+    if (typeof forceTimer.unref === 'function')
+      forceTimer.unref();
+
+    if (typeof server.closeIdleConnections === 'function')
+      server.closeIdleConnections();
+
+    server.close(function() {
+      clearTimeout(forceTimer);
       var mongoose = require('mongoose');
 
-      mongoose.connection.close(false).then(() => {
-        // close the main process now that all http and database connections have closed
+      mongoose.connection.close(false).then(function() {
         process.exit(0);
-      }).catch((err) => {
+      }).catch(function(err) {
         console.log(err);
         process.exit(1);
       });
     });
-  });
+  }
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 });

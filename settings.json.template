@@ -63,6 +63,16 @@
     // restart_token: Optional secret token required via the X-Restart-Token header to invoke /system/restartexplorer from loopback
     //                Leave blank to disable /system/restartexplorer completely
     "restart_token": "",
+    // trust_proxy: Express 'trust proxy' setting used when deriving req.ip for rate limiting behind a reverse proxy
+    //              Default false prevents X-Forwarded-For spoofing. Set to 'loopback' or hop count (e.g. 1) behind Nginx/Caddy
+    "trust_proxy": false,
+    // rate_limit: In-memory per-worker sliding-window rate limiter for /api/* and expensive /ext/* endpoints
+    //             NOTE: Effective cluster limit is (max_requests * number_of_workers) unless enforced at a reverse proxy
+    "rate_limit": {
+      "enabled": true,
+      "window_ms": 60000,
+      "max_requests": 120
+    },
     // cors: a collection of settings that pertain to the cors feature
     //       Cross-Origin Resource Sharing (CORS) support (read more: https://www.maxcdn.com/one/visual-glossary/cors/)
     //       Enable this setting to allow another website to access data from the explorer without violating the same-origin policy
@@ -1532,7 +1542,10 @@
         "getmasternoderewards": {
           // enabled: Enable/disable the /ext/getmasternoderewards api endpoint (true/false)
           //          If set to false, the /ext/getmasternoderewards api will be completely disabled for public use (no definition on the api page and a disabled error msg if you try to call the endpoint directly)
-          "enabled": true
+          "enabled": true,
+          // max_items_per_query: Maximum number of reward records returned per query (ordered ascending by blockindex, txid).
+          //                      Sets X-Result-Limit and (when capped) X-Result-Truncated: true response headers.
+          "max_items_per_query": 500
         },
         // getmasternoderewardstotal: a collection of settings that pertain to the /ext/getmasternoderewardstotal api endpoint
         //                            Returns the total number of coins earned in masternode rewards for a specific address that arrived after a specific block height (only applicable to masternode coins)
